@@ -1,0 +1,36 @@
+name: greencoop_forecast
+version: "0.2.0"
+profile: greencoop_forecast
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Une couche = un schéma PostgreSQL (voir macros/generate_schema_name.sql).
+models:
+  greencoop_forecast:
+    # Nettoyage et standardisation, un modèle par table source.
+    # En tables, et non en vues : Airbyte (mode Overwrite) supprime et recrée les tables de raw
+    # à chaque synchro, ce qu'une vue dépendante empêcherait.
+    staging:
+      +schema: staging
+      +materialized: table
+    # Unification des sources (InfoClimat + Weather Underground).
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    # Schéma en étoile exploité par les Data Scientists.
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  greencoop_forecast:
+    +schema: seeds

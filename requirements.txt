@@ -1,0 +1,4 @@
+# Environnement d'exécution dbt (Python 3.12)
+dbt-core==1.12.8
+dbt-postgres==1.11.0
+openpyxl==3.1.5

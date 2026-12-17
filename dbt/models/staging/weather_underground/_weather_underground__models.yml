@@ -1,0 +1,74 @@
+models:
+  - name: stg_weather_underground__stations
+    description: Stations amateurs Weather Underground et leurs métadonnées (seed fourni par GreenAndCoop).
+    columns:
+      - name: station_id
+        description: Identifiant Weather Underground (ILAMAD25, IICHTE19).
+        data_tests:
+          - unique
+          - not_null
+      - name: source_file_name
+        description: Nom du fichier Excel de la station, tel qu'il apparaît dans le chemin S3.
+        data_tests:
+          - unique
+          - not_null
+      - name: timezone
+        description: Fuseau horaire de la station, pour convertir ses heures locales en UTC.
+        data_tests:
+          - not_null
+
+  - name: stg_weather_underground__observations
+    description: >
+      Relevés Weather Underground, une ligne par fichier et par heure locale. Date lue dans le nom
+      de la feuille, valeurs séparées de leur unité et converties dans les unités d'InfoClimat.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ["source_file_name", "observed_at_local"]
+    columns:
+      - name: source_file_name
+        description: Nom du fichier Excel d'origine (identifie la station).
+        data_tests:
+          - not_null
+      - name: sheet_name
+        description: Nom de la feuille Excel d'origine (DDMMYY), seule trace de la date.
+        data_tests:
+          - not_null
+      - name: observation_date_local
+        description: Date du relevé, lue dans le nom de la feuille.
+      - name: observation_time_local
+        description: Heure locale du relevé.
+      - name: observed_at_local
+        description: Date et heure locales du relevé (sans fuseau).
+        data_tests:
+          - not_null
+      - name: temperature_c
+        description: Température de l'air, en °C (source en °F).
+      - name: dew_point_c
+        description: Point de rosée, en °C (source en °F).
+      - name: humidity_pct
+        description: Humidité relative, en %.
+      - name: pressure_hpa
+        description: Pression, en hPa (source en pouces de mercure).
+      - name: wind_speed_kmh
+        description: Vitesse du vent, en km/h (source en mph).
+      - name: wind_gust_kmh
+        description: Rafales, en km/h (source en mph).
+      - name: wind_direction_deg
+        description: Direction du vent, en degrés (0 = nord), déduite du point cardinal.
+      - name: wind_direction_label
+        description: Direction du vent telle que fournie (NNW, West…).
+      - name: precip_rate_mm_h
+        description: Intensité de pluie, en mm/h (source en pouces par heure).
+      - name: precip_accum_mm
+        description: Cumul de pluie depuis minuit, en mm (source en pouces).
+      - name: uv_index
+        description: Indice UV.
+      - name: solar_radiation_wm2
+        description: Rayonnement solaire, en W/m².
+      - name: source_file
+        description: Chemin complet du CSV dans le bucket S3.
+      - name: source_record_id
+        description: Identifiant Airbyte de l'enregistrement brut d'origine.
+      - name: loaded_at
+        description: Date et heure du chargement par Airbyte.

@@ -1,0 +1,14 @@
+# Profil de connexion dbt. Aucun secret ici : tout vient des variables
+# d'environnement chargées depuis .env par scripts/dbt.ps1.
+greencoop_forecast:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5432') | as_number }}"
+      dbname: "{{ env_var('POSTGRES_DB') }}"
+      user: "{{ env_var('DBT_DB_USER') }}"
+      password: "{{ env_var('DBT_DB_PASSWORD') }}"
+      schema: analytics
+      threads: 4

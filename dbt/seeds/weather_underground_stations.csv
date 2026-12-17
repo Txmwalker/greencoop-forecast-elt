@@ -1,0 +1,3 @@
+station_id,station_name,city,state,country,latitude,longitude,elevation_m,hardware,software,timezone,source_file_name
+ILAMAD25,La Madeleine,La Madeleine,,FR,50.659,3.07,23,other,EasyWeatherPro_V5.1.6,Europe/Paris,"Weather+Underground+-+La+Madeleine,+FR"
+IICHTE19,WeerstationBS,Ichtegem,,BE,51.092,2.999,15,other,EasyWeatherV1.6.6,Europe/Brussels,"Weather+Underground+-+Ichtegem,+BE"

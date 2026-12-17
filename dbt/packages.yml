@@ -1,0 +1,4 @@
+packages:
+  # Clés de substitution (generate_surrogate_key) et tests génériques supplémentaires.
+  - package: dbt-labs/dbt_utils
+    version: [">=1.3.0", "<2.0.0"]

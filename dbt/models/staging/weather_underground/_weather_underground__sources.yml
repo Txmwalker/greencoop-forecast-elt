@@ -1,0 +1,33 @@
+sources:
+  - name: weather_underground
+    description: >
+      Relevés de deux stations amateurs Weather Underground (Ichtegem en Belgique, La Madeleine en
+      France). Chaque feuille Excel (un jour) est découpée en un CSV, déposé sur S3, puis chargé
+      tel quel par Airbyte (connecteur S3) dans le schéma raw.
+    schema: raw
+    loader: airbyte
+    tables:
+      - name: weather_underground
+        description: >
+          Une ligne par relevé (toutes les 5 minutes). Toutes les colonnes sont du texte, avec
+          unité anglo-saxonne séparée par une espace insécable (ex. « 56.8 °F »). Remplacée à
+          chaque synchro (Full refresh | Overwrite).
+        columns:
+          - name: _ab_source_file_url
+            description: >
+              Chemin du CSV dans le bucket :
+              weather_underground/par_feuille/<fichier Excel>/<feuille DDMMYY>.csv.
+              Seule trace de la station et de la date du relevé.
+            data_tests:
+              - not_null
+          - name: Time
+            quote: true
+            description: Heure locale du relevé (HH:MM:SS).
+            data_tests:
+              - not_null
+          - name: _ab_source_file_last_modified
+            description: Date de dépôt du CSV sur S3.
+          - name: _airbyte_raw_id
+            description: Identifiant unique de l'enregistrement, ajouté par Airbyte.
+          - name: _airbyte_extracted_at
+            description: Date et heure de l'extraction par Airbyte.

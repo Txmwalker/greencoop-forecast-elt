@@ -1,0 +1,26 @@
+# Secrets
+.env
+# Clés d'accès AWS téléchargées depuis la console IAM (ex. airbyte-s3-reader_accessKeys.csv)
+*accessKeys*.csv
+*credentials*.csv
+
+# Documents personnels
+docs/journal_de_bord.md
+
+# dbt
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+logs/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# OS / éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

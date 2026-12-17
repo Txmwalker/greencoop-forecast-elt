@@ -1,0 +1,61 @@
+# GreenAndCoop - Forecast 2.0
+# Base PostgreSQL locale (entrepôt des données météo).
+# Airbyte est installé à part avec abctl (voir README.md) : la méthode
+# Docker Compose n'est plus supportée par Airbyte depuis la v1.0.
+name: greencoop
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: greencoop-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      # Lus par docker/postgres/init/01-init.sh pour créer les rôles applicatifs
+      AIRBYTE_DB_USER: ${AIRBYTE_DB_USER}
+      AIRBYTE_DB_PASSWORD: ${AIRBYTE_DB_PASSWORD}
+      DBT_DB_USER: ${DBT_DB_USER}
+      DBT_DB_PASSWORD: ${DBT_DB_PASSWORD}
+      READER_DB_USER: ${READER_DB_USER}
+      READER_DB_PASSWORD: ${READER_DB_PASSWORD}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      # Exposé uniquement sur la machine locale
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  pgadmin:
+    # Client SQL web pour explorer la base : http://localhost:5050
+    image: dpage/pgadmin4:9
+    container_name: greencoop-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+      # Mode « desktop » : pas d'écran de connexion (accessible uniquement en local)
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "127.0.0.1:5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+    name: greencoop_pg_data
+  pgadmin_data:
+    name: greencoop_pgadmin_data

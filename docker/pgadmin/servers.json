@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "GreenAndCoop (local)",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "greencoop_weather",
+      "Username": "greencoop_admin",
+      "SSLMode": "prefer"
+    }
+  }
+}

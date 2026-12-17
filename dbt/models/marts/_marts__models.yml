@@ -1,0 +1,148 @@
+models:
+  - name: dim_weather_stations
+    description: >
+      Dimension des stations météo (InfoClimat et Weather Underground). Intègre les métadonnées
+      des stations amateurs : identifiant, nom, ville, coordonnées, altitude, matériel, logiciel.
+    columns:
+      - name: station_key
+        description: Clé de la station (hachage de la source et de l'identifiant).
+        data_tests:
+          - unique
+          - not_null
+      - name: station_id
+        description: Identifiant de la station chez sa source (ex. 07015, ILAMAD25).
+        data_tests:
+          - not_null
+      - name: station_name
+        description: Nom de la station.
+      - name: source
+        description: Source des données — infoclimat ou weather_underground.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["infoclimat", "weather_underground"]
+      - name: station_type
+        description: amateur ou officielle.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["amateur", "officielle"]
+      - name: is_amateur
+        description: Vrai pour une station amateur (semi-professionnelle).
+      - name: source_station_type
+        description: Type de station tel que nommé par la source (static, synop, personal weather station).
+      - name: city
+        description: Ville (fournie pour les stations Weather Underground).
+      - name: state
+        description: Région ou État ; non renseigné (« -/- ») pour les stations Weather Underground.
+      - name: country
+        description: Code pays ISO (FR, BE).
+      - name: latitude
+        description: Latitude en degrés décimaux.
+      - name: longitude
+        description: Longitude en degrés décimaux.
+      - name: elevation_m
+        description: Altitude en mètres.
+      - name: timezone
+        description: Fuseau horaire de la station (sert à calculer l'heure locale).
+      - name: hardware
+        description: Matériel de la station (Weather Underground).
+      - name: software
+        description: Logiciel de la station (Weather Underground).
+      - name: data_provider
+        description: Fournisseur des données (infoclimat.fr, wunderground.com).
+      - name: license
+        description: Licence des données (InfoClimat).
+      - name: license_url
+        description: Lien vers le texte de la licence.
+      - name: metadata_url
+        description: Page de métadonnées de la station chez InfoClimat.
+
+  - name: dim_date
+    description: Dimension calendrier, un jour par ligne (jours locaux couverts par les relevés).
+    columns:
+      - name: date_key
+        description: Clé du jour au format AAAAMMJJ (ex. 20241001).
+        data_tests:
+          - unique
+          - not_null
+      - name: date_day
+        description: Le jour (date).
+      - name: day_of_week
+        description: Jour de la semaine, de 1 (lundi) à 7 (dimanche).
+      - name: is_weekend
+        description: Vrai le samedi et le dimanche.
+
+  - name: fct_weather_observations
+    description: >
+      Table de faits des relevés météo : une ligne par station et par date-heure. Mesures en
+      unités métriques, harmonisées entre les sources ; NULL quand la station ne fournit pas la
+      mesure.
+    columns:
+      - name: observation_key
+        description: Clé du relevé (hachage de la source, de la station et de la date-heure UTC).
+        data_tests:
+          - unique
+          - not_null
+      - name: station_key
+        description: Clé vers dim_weather_stations.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_weather_stations')
+                field: station_key
+      - name: date_key
+        description: Clé vers dim_date (jour local du relevé).
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: observed_at
+        description: Date et heure du relevé en UTC.
+        data_tests:
+          - not_null
+      - name: observed_at_local
+        description: Date et heure locales de la station.
+      - name: temperature_c
+        description: Température de l'air (°C).
+      - name: dew_point_c
+        description: Point de rosée (°C).
+      - name: humidity_pct
+        description: Humidité relative (%).
+      - name: pressure_hpa
+        description: Pression (hPa).
+      - name: wind_speed_kmh
+        description: Vitesse moyenne du vent (km/h).
+      - name: wind_gust_kmh
+        description: Rafales (km/h).
+      - name: wind_direction_deg
+        description: Direction du vent (degrés, 0 = nord).
+      - name: precip_1h_mm
+        description: Précipitations sur 1 heure (mm) — InfoClimat.
+      - name: precip_3h_mm
+        description: Précipitations sur 3 heures (mm) — InfoClimat.
+      - name: precip_rate_mm_h
+        description: Intensité de pluie (mm/h) — Weather Underground.
+      - name: precip_accum_mm
+        description: Cumul de pluie depuis minuit (mm) — Weather Underground.
+      - name: uv_index
+        description: Indice UV — Weather Underground.
+      - name: solar_radiation_wm2
+        description: Rayonnement solaire (W/m²) — Weather Underground.
+      - name: visibility_m
+        description: Visibilité (m) — station synoptique.
+      - name: cloud_cover_octas
+        description: Nébulosité (octas) — station synoptique.
+      - name: present_weather_code
+        description: Code OMM du temps présent — station synoptique.
+      - name: snow_depth_cm
+        description: Hauteur de neige (cm) — station synoptique.
+      - name: source_file
+        description: Fichier source dans le bucket S3 (Weather Underground).
+      - name: source_record_id
+        description: Identifiant Airbyte de l'enregistrement brut d'origine.
+      - name: loaded_at
+        description: Date et heure du chargement par Airbyte.

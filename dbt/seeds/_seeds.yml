@@ -1,0 +1,38 @@
+seeds:
+  - name: weather_underground_stations
+    description: >
+      Métadonnées des deux stations amateurs Weather Underground, fournies par GreenAndCoop dans
+      l'énoncé (elles ne figurent pas dans les fichiers Excel). `source_file_name` relie chaque
+      station au fichier Excel de ses relevés. `state` vaut « -/- » dans l'énoncé (non renseigné) :
+      laissé vide. `timezone` et `country` sont déduits de la ville.
+    config:
+      column_types:
+        station_id: text
+        station_name: text
+        city: text
+        state: text
+        country: text
+        latitude: numeric(8, 5)
+        longitude: numeric(8, 5)
+        elevation_m: numeric
+        hardware: text
+        software: text
+        timezone: text
+        source_file_name: text
+    columns:
+      - name: station_id
+        description: Identifiant Weather Underground de la station (ex. ILAMAD25).
+        data_tests:
+          - unique
+          - not_null
+      - name: source_file_name
+        description: Nom du fichier Excel source, sans extension, tel qu'il apparaît dans le chemin S3.
+        data_tests:
+          - unique
+          - not_null
+      - name: latitude
+        description: Latitude en degrés décimaux (nord positif).
+      - name: longitude
+        description: Longitude en degrés décimaux (est positif).
+      - name: elevation_m
+        description: Altitude indiquée par Weather Underground, supposée en mètres.
