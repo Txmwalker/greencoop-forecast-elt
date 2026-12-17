@@ -2,3 +2,7 @@
 *.sh  text eol=lf
 *.sql text eol=lf
 *.yml text eol=lf
+
+# Données sources : octets conservés exactement (aucune conversion des fins de ligne),
+# pour rester identiques aux fichiers déposés sur S3 et à leurs empreintes SHA-256.
+sources/** -text
