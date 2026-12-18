@@ -18,7 +18,15 @@ models:
       - name: timezone
         data_tests:
           - not_null
+      - name: expected_interval_minutes
+        description: Intervalle attendu entre deux relevés de la station, en minutes.
+        data_tests:
+          - not_null
 
+  # Contrôles de cohérence métier : ils portent sur les deux sources à la fois, juste avant la
+  # construction de la table de faits. Une valeur hors plage fait échouer le build, et les marts
+  # ne sont pas reconstruits avec des données incohérentes.
+  # Plages : valeurs physiquement impossibles ou invraisemblables dans les Hauts-de-France.
   - name: int_weather_observations_unioned
     description: >
       Relevés des deux sources au même format (mêmes colonnes et unités), avec date-heure UTC et
@@ -27,6 +35,15 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: ["source", "station_id", "observed_at"]
+      - dbt_utils.expression_is_true:
+          name: coherence_point_de_rosee_inferieur_temperature
+          arguments:
+            # Le point de rosée ne peut pas dépasser la température (tolérance d'arrondi : 0,5 °C).
+            expression: "dew_point_c <= temperature_c + 0.5"
+      - dbt_utils.expression_is_true:
+          name: coherence_rafales_superieures_vent_moyen
+          arguments:
+            expression: "wind_gust_kmh >= wind_speed_kmh"
     columns:
       - name: station_id
         description: >
@@ -42,3 +59,67 @@ models:
         description: Date et heure locales de la station.
         data_tests:
           - not_null
+      - name: temperature_c
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: -40, max_value: 50}
+      - name: dew_point_c
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: -50, max_value: 40}
+      - name: humidity_pct
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 100}
+      - name: pressure_hpa
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 900, max_value: 1100}
+      - name: wind_speed_kmh
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 200}
+      - name: wind_gust_kmh
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 300}
+      - name: wind_direction_deg
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 360}
+      - name: precip_1h_mm
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 300}
+      - name: precip_3h_mm
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 300}
+      - name: precip_rate_mm_h
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 300}
+      - name: precip_accum_mm
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 300}
+      - name: uv_index
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 16}
+      - name: solar_radiation_wm2
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 1500}
+      - name: visibility_m
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 100000}
+      - name: cloud_cover_octas
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 9}
+      - name: snow_depth_cm
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 0, max_value: 500}

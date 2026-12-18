@@ -1,9 +1,30 @@
 -- Table de faits : un relevé météo par ligne (une station à une date-heure donnée).
 -- Clés vers les dimensions : station_key → dim_weather_stations, date_key → dim_date (jour local).
 -- Mesures en unités métriques ; une mesure non fournie par la station est NULL.
+--
+-- La clé du relevé utilise l'instant en secondes depuis 1970 (epoch), et non observed_at
+-- converti en texte : ce texte dépend du fuseau horaire de la session PostgreSQL, et la clé
+-- changerait alors d'une exécution à l'autre pour les mêmes données.
+--
+-- Index (créés par dbt après la construction de la table) :
+--   - clé primaire observation_key                → index unique, créé par le contrat (yml) ;
+--   - unicité (station_key, observed_at)          → index unique, créé par le contrat (yml) :
+--     sert la jointure avec dim_weather_stations et les filtres « une station sur une période » ;
+--   - date_key (ci-dessous)                       → sert la jointure avec dim_date et les
+--     filtres et agrégations par jour, toutes stations confondues.
+-- Pas d'autre index : chaque index ralentit la construction et occupe de la place.
+
+{{
+    config(
+        indexes=[
+            {'columns': ['date_key']},
+        ]
+    )
+}}
 
 select
-    {{ dbt_utils.generate_surrogate_key(['source', 'station_id', 'observed_at']) }}  as observation_key,
+    {{ dbt_utils.generate_surrogate_key(['source', 'station_id', 'extract(epoch from observed_at)::bigint']) }}
+                                                                                     as observation_key,
     {{ dbt_utils.generate_surrogate_key(['source', 'station_id']) }}                 as station_key,
     to_char(observed_at_local, 'YYYYMMDD')::integer                                  as date_key,
 

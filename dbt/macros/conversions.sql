@@ -7,16 +7,23 @@
 
 
 {#
-    Weather Underground : « 56.8 °F » → 56.8.
-    Le nombre et l'unité sont séparés par une espace insécable (U+00A0).
+    Weather Underground : « 56.8 °F » → 56.8 (nombre au début du texte).
+    Dans la source, le nombre et l'unité sont séparés par une espace insécable (U+00A0), mais
+    tout espace est accepté (espace classique, tabulation, insécable, ou aucun espace).
 #}
 {% macro wu_value(column) -%}
-    substring({{ column }} from '^\s*(-?[0-9]+(\.[0-9]+)?)')::numeric
+    substring({{ column }} from '^[\s ]*(-?[0-9]+(\.[0-9]+)?)')::numeric
 {%- endmacro %}
 
-{# Weather Underground : « 56.8 °F » → « °F ». #}
+{# Weather Underground : « 56.8 °F » → « °F » (tout ce qui suit le nombre, sans les espaces autour). #}
 {% macro wu_unit(column) -%}
-    nullif(trim(split_part({{ column }}, chr(160), 2)), '')
+    nullif(
+        btrim(
+            regexp_replace({{ column }}, '^[\s ]*-?[0-9]+(\.[0-9]+)?', ''),
+            ' ' || chr(9) || chr(160)
+        ),
+        ''
+    )
 {%- endmacro %}
 
 

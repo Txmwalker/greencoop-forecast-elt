@@ -4,7 +4,8 @@ seeds:
       Métadonnées des deux stations amateurs Weather Underground, fournies par GreenAndCoop dans
       l'énoncé (elles ne figurent pas dans les fichiers Excel). `source_file_name` relie chaque
       station au fichier Excel de ses relevés. `state` vaut « -/- » dans l'énoncé (non renseigné) :
-      laissé vide. `timezone` et `country` sont déduits de la ville.
+      laissé vide. `timezone` et `country` sont déduits de la ville. `expected_interval_minutes`
+      est le rythme de relevé observé dans les fichiers (toutes les 5 minutes).
     config:
       column_types:
         station_id: text
@@ -18,6 +19,7 @@ seeds:
         hardware: text
         software: text
         timezone: text
+        expected_interval_minutes: integer
         source_file_name: text
     columns:
       - name: station_id

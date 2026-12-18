@@ -12,5 +12,6 @@ select
     hardware,
     software,
     timezone,
+    expected_interval_minutes,
     source_file_name
 from {{ ref('weather_underground_stations') }}

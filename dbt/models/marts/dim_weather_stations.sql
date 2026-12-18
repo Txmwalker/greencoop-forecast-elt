@@ -16,6 +16,7 @@ select
     longitude,
     elevation_m,
     timezone,
+    expected_interval_minutes,
     hardware,
     software,
     data_provider,

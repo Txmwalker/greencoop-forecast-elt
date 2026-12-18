@@ -1,0 +1,98 @@
+models:
+  - name: rpt_station_daily_quality
+    description: >
+      Qualité des relevés par station et par jour local : relevés attendus et reçus, taux de
+      complétude, intervalles irréguliers, valeurs manquantes. Une ligne existe pour chaque jour de
+      la période couverte par la source de la station, même sans aucun relevé.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [station_key, date_key]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ["station_key", "date_key"]
+      # Complétude temporelle : un jour entier sans relevé est une erreur bloquante.
+      - dbt_utils.expression_is_true:
+          name: completude_aucun_jour_sans_releve
+          arguments:
+            expression: "nb_observations > 0"
+      # Un jour incomplet (moins de 90 % des relevés attendus) est signalé sans bloquer.
+      - dbt_utils.expression_is_true:
+          name: completude_au_moins_90_pct_par_jour
+          arguments:
+            expression: "completeness_pct >= 90"
+          config:
+            severity: warn
+    columns:
+      - name: station_key
+        description: Clé vers dim_weather_stations.
+        data_type: text
+        constraints:
+          - type: not_null
+          - type: foreign_key
+            to: ref('dim_weather_stations')
+            to_columns: [station_key]
+        data_tests:
+          - not_null
+      - name: date_key
+        description: Clé vers dim_date (jour local).
+        data_type: integer
+        constraints:
+          - type: not_null
+          - type: foreign_key
+            to: ref('dim_date')
+            to_columns: [date_key]
+        data_tests:
+          - not_null
+      - name: station_id
+        data_type: text
+      - name: station_name
+        data_type: text
+      - name: source
+        data_type: text
+      - name: date_day
+        data_type: date
+      - name: expected_interval_minutes
+        description: Intervalle attendu entre deux relevés de la station (minutes).
+        data_type: integer
+      - name: nb_expected
+        description: >
+          Nombre de relevés attendus ce jour-là : créneaux de la station dans la partie du jour
+          couverte par sa source (les premier et dernier jours sont partiels).
+        data_type: integer
+        constraints:
+          - type: check
+            expression: "nb_expected >= 0"
+      - name: nb_observations
+        description: Nombre de relevés reçus.
+        data_type: bigint
+        constraints:
+          - type: check
+            expression: "nb_observations >= 0"
+      - name: completeness_pct
+        description: Taux de complétude (%) = relevés reçus / relevés attendus.
+        data_type: numeric(5, 1)
+      - name: nb_irregular_intervals
+        description: Nombre d'écarts entre deux relevés consécutifs différents de l'intervalle attendu.
+        data_type: bigint
+      - name: max_interval_minutes
+        description: Plus long écart entre deux relevés consécutifs (minutes).
+        data_type: numeric(8, 1)
+      - name: nb_missing_temperature
+        description: Relevés sans température.
+        data_type: bigint
+      - name: nb_missing_humidity
+        description: Relevés sans humidité.
+        data_type: bigint
+      - name: nb_missing_pressure
+        description: Relevés sans pression.
+        data_type: bigint
+      - name: nb_missing_wind_speed
+        description: Relevés sans vitesse du vent.
+        data_type: bigint
+      - name: nb_missing_wind_direction
+        description: Relevés sans direction du vent.
+        data_type: bigint

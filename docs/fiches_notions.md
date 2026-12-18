@@ -225,6 +225,49 @@ Une **table de faits** au centre, entourée de **tables de dimensions** :
 - **Évolutif** : ajouter une station, c'est une ligne de plus dans `dim_weather_stations` ; ajouter
   une dimension (par exemple la demande d'énergie), c'est une nouvelle table reliée aux faits.
 
+## Contraintes, index et tests
+
+### Trois outils, trois rôles
+
+| Outil | Question à laquelle il répond | Qui l'applique | Dans le projet |
+|---|---|---|---|
+| **Test dbt** | « Les données sont-elles cohérentes ? » | dbt, quand on lance `dbt build` ou `dbt test` | plages de valeurs, rosée ≤ température, complétude, aucune perte |
+| **Contrainte** | « Cette ligne a-t-elle le droit d'entrer dans la table ? » | PostgreSQL, à chaque écriture, toujours | clés primaires, unicité, clés étrangères, NOT NULL, CHECK |
+| **Index** | « Comment retrouver vite les lignes ? » | PostgreSQL, à chaque requête | `date_key`, (`station_key`, `observed_at`) |
+
+### Les contraintes
+
+- **Clé primaire** : identifie chaque ligne, unique et jamais vide (`observation_key`).
+- **Unicité** : interdit deux lignes avec la même valeur, ex. deux relevés d'une station au même
+  instant.
+- **Clé étrangère** : une valeur doit exister dans une autre table ; un relevé ne peut pas pointer
+  vers une station qui n'existe pas.
+- **NOT NULL** : la valeur est obligatoire.
+- **CHECK** : une règle sur la valeur, ex. `humidity_pct between 0 and 100`.
+
+Pourquoi en plus des tests ? Un test ne protège que si on le lance. Avec `dbt run` (sans les tests),
+une humidité à 150 % entrait dans la table finale ; avec la contrainte CHECK, PostgreSQL la refuse.
+
+### Les tests de cohérence
+
+- **Plages de valeurs** : une température de 80 °C ou une humidité de 150 % est une erreur.
+- **Cohérence entre colonnes** : le point de rosée ne peut pas dépasser la température.
+- **Complétude temporelle** : chaque station doit avoir des relevés chaque jour, au rythme attendu.
+  On compare les relevés reçus aux relevés attendus, et un jour sans aucun relevé fait échouer le
+  build.
+
+### Les index
+
+Un index est comme l'**index d'un livre** : au lieu de lire toutes les pages (toutes les lignes), on
+va directement à la bonne. Sur un million de relevés, chercher une journée passe de 82 ms à 1,5 ms.
+
+Mais un index a un coût : il prend de la place (ici presque autant que la table) et ralentit les
+écritures. On n'en crée donc que sur les colonnes vraiment utilisées dans les **jointures** (clés
+étrangères) et les **filtres** fréquents (date, station).
+
+`EXPLAIN ANALYZE` devant une requête montre si PostgreSQL utilise un index (`Index Scan`) ou lit
+toute la table (`Seq Scan`), et combien de temps il met.
+
 ## IAM (gestion des droits AWS)
 
 ### À quoi ça sert

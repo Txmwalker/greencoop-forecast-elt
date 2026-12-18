@@ -18,6 +18,8 @@ les transforme et les teste avec dbt, pour les modèles de prévision de demande
 │   ├── models/staging/              une table par source (InfoClimat, Weather Underground)
 │   ├── models/intermediate/         sources réunies au même format
 │   ├── models/marts/                schéma en étoile : dim_weather_stations, dim_date, fct_weather_observations
+│   │                                (contraintes et index) + quality/ : qualité par station et par jour
+│   ├── tests/                       tests sur mesure (aucune perte à la conversion)
 │   ├── seeds/                       métadonnées des stations Weather Underground
 │   └── macros/                      conversions d'unités, noms des schémas
 ├── docs/modele_donnees.md           couches, schéma en étoile, exemples de requêtes

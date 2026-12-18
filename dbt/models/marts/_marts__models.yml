@@ -1,91 +1,212 @@
+# Contrats (contract.enforced) : dbt crée chaque table avec ses types et ses contraintes physiques
+# PostgreSQL (clés primaires, unicité, clés étrangères, NOT NULL, CHECK). Une ligne qui les viole
+# fait échouer la construction, même avec `dbt run` sans les tests.
+# Les CHECK rejettent l'impossible (records mondiaux) ; les tests dbt de la couche intermediate
+# rejettent l'invraisemblable pour la région. Les contraintes ne sont pas nommées : PostgreSQL
+# choisit des noms uniques, ce qui évite les conflits quand dbt recrée une table.
+
 models:
   - name: dim_weather_stations
     description: >
       Dimension des stations météo (InfoClimat et Weather Underground). Intègre les métadonnées
       des stations amateurs : identifiant, nom, ville, coordonnées, altitude, matériel, logiciel.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: unique
+        columns: [source, station_id]
     columns:
       - name: station_key
         description: Clé de la station (hachage de la source et de l'identifiant).
+        data_type: text
+        constraints:
+          - type: primary_key
         data_tests:
           - unique
           - not_null
       - name: station_id
         description: Identifiant de la station chez sa source (ex. 07015, ILAMAD25).
+        data_type: text
+        constraints:
+          - type: not_null
         data_tests:
           - not_null
       - name: station_name
         description: Nom de la station.
+        data_type: text
+        constraints:
+          - type: not_null
       - name: source
         description: Source des données — infoclimat ou weather_underground.
+        data_type: text
+        constraints:
+          - type: not_null
+          - type: check
+            expression: "source in ('infoclimat', 'weather_underground')"
         data_tests:
           - accepted_values:
               arguments:
                 values: ["infoclimat", "weather_underground"]
       - name: station_type
         description: amateur ou officielle.
+        data_type: text
+        constraints:
+          - type: not_null
+          - type: check
+            expression: "station_type in ('amateur', 'officielle')"
         data_tests:
           - accepted_values:
               arguments:
                 values: ["amateur", "officielle"]
       - name: is_amateur
         description: Vrai pour une station amateur (semi-professionnelle).
+        data_type: boolean
       - name: source_station_type
         description: Type de station tel que nommé par la source (static, synop, personal weather station).
+        data_type: text
       - name: city
         description: Ville (fournie pour les stations Weather Underground).
+        data_type: text
       - name: state
         description: Région ou État ; non renseigné (« -/- ») pour les stations Weather Underground.
+        data_type: text
       - name: country
         description: Code pays ISO (FR, BE).
+        data_type: text
       - name: latitude
         description: Latitude en degrés décimaux.
+        data_type: numeric(9, 6)
+        constraints:
+          - type: check
+            expression: "latitude between -90 and 90"
       - name: longitude
         description: Longitude en degrés décimaux.
+        data_type: numeric(9, 6)
+        constraints:
+          - type: check
+            expression: "longitude between -180 and 180"
       - name: elevation_m
         description: Altitude en mètres.
+        data_type: numeric(6, 1)
       - name: timezone
         description: Fuseau horaire de la station (sert à calculer l'heure locale).
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: expected_interval_minutes
+        description: >
+          Intervalle attendu entre deux relevés, en minutes : 5 (Weather Underground), 10 (StatIC),
+          60 (station synoptique). Référence des contrôles de complétude.
+        data_type: integer
+        constraints:
+          - type: not_null
+          - type: check
+            expression: "expected_interval_minutes > 0"
       - name: hardware
         description: Matériel de la station (Weather Underground).
+        data_type: text
       - name: software
         description: Logiciel de la station (Weather Underground).
+        data_type: text
       - name: data_provider
         description: Fournisseur des données (infoclimat.fr, wunderground.com).
+        data_type: text
       - name: license
         description: Licence des données (InfoClimat).
+        data_type: text
       - name: license_url
         description: Lien vers le texte de la licence.
+        data_type: text
       - name: metadata_url
         description: Page de métadonnées de la station chez InfoClimat.
+        data_type: text
 
   - name: dim_date
     description: Dimension calendrier, un jour par ligne (jours locaux couverts par les relevés).
+    config:
+      contract:
+        enforced: true
     columns:
       - name: date_key
         description: Clé du jour au format AAAAMMJJ (ex. 20241001).
+        data_type: integer
+        constraints:
+          - type: primary_key
         data_tests:
           - unique
           - not_null
       - name: date_day
         description: Le jour (date).
+        data_type: date
+        constraints:
+          - type: not_null
+          - type: unique
+      - name: year
+        data_type: integer
+      - name: quarter
+        data_type: integer
+        constraints:
+          - type: check
+            expression: "quarter between 1 and 4"
+      - name: month
+        data_type: integer
+        constraints:
+          - type: check
+            expression: "month between 1 and 12"
+      - name: month_name
+        data_type: text
+      - name: iso_week
+        data_type: integer
+      - name: day_of_month
+        data_type: integer
+        constraints:
+          - type: check
+            expression: "day_of_month between 1 and 31"
       - name: day_of_week
         description: Jour de la semaine, de 1 (lundi) à 7 (dimanche).
+        data_type: integer
+        constraints:
+          - type: check
+            expression: "day_of_week between 1 and 7"
+      - name: day_name
+        data_type: text
       - name: is_weekend
         description: Vrai le samedi et le dimanche.
+        data_type: boolean
 
   - name: fct_weather_observations
     description: >
       Table de faits des relevés météo : une ligne par station et par date-heure. Mesures en
       unités métriques, harmonisées entre les sources ; NULL quand la station ne fournit pas la
       mesure.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      # Clé naturelle : une station ne peut avoir qu'un relevé par instant. L'index créé par
+      # cette contrainte sert aussi aux requêtes filtrées par station et par période.
+      - type: unique
+        columns: [station_key, observed_at]
     columns:
       - name: observation_key
-        description: Clé du relevé (hachage de la source, de la station et de la date-heure UTC).
+        description: >
+          Clé du relevé : hachage de la source, de la station et de l'instant du relevé en secondes
+          depuis 1970 (epoch). Indépendante du fuseau horaire de la session PostgreSQL.
+        data_type: text
+        constraints:
+          - type: primary_key
         data_tests:
           - unique
           - not_null
       - name: station_key
         description: Clé vers dim_weather_stations.
+        data_type: text
+        constraints:
+          - type: not_null
+          - type: foreign_key
+            to: ref('dim_weather_stations')
+            to_columns: [station_key]
         data_tests:
           - not_null
           - relationships:
@@ -94,6 +215,12 @@ models:
                 field: station_key
       - name: date_key
         description: Clé vers dim_date (jour local du relevé).
+        data_type: integer
+        constraints:
+          - type: not_null
+          - type: foreign_key
+            to: ref('dim_date')
+            to_columns: [date_key]
         data_tests:
           - not_null
           - relationships:
@@ -102,47 +229,125 @@ models:
                 field: date_key
       - name: observed_at
         description: Date et heure du relevé en UTC.
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
         data_tests:
           - not_null
       - name: observed_at_local
         description: Date et heure locales de la station.
+        data_type: timestamp without time zone
+        constraints:
+          - type: not_null
       - name: temperature_c
         description: Température de l'air (°C).
+        data_type: numeric(5, 2)
+        constraints:
+          - type: check
+            expression: "temperature_c between -90 and 60"
       - name: dew_point_c
         description: Point de rosée (°C).
+        data_type: numeric(5, 2)
+        constraints:
+          - type: check
+            expression: "dew_point_c between -100 and 60"
       - name: humidity_pct
         description: Humidité relative (%).
+        data_type: numeric(5, 2)
+        constraints:
+          - type: check
+            expression: "humidity_pct between 0 and 100"
       - name: pressure_hpa
         description: Pression (hPa).
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "pressure_hpa between 850 and 1100"
       - name: wind_speed_kmh
         description: Vitesse moyenne du vent (km/h).
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "wind_speed_kmh >= 0"
       - name: wind_gust_kmh
         description: Rafales (km/h).
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "wind_gust_kmh >= 0"
       - name: wind_direction_deg
         description: Direction du vent (degrés, 0 = nord).
+        data_type: numeric(4, 1)
+        constraints:
+          - type: check
+            expression: "wind_direction_deg between 0 and 360"
       - name: precip_1h_mm
         description: Précipitations sur 1 heure (mm) — InfoClimat.
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "precip_1h_mm >= 0"
       - name: precip_3h_mm
         description: Précipitations sur 3 heures (mm) — InfoClimat.
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "precip_3h_mm >= 0"
       - name: precip_rate_mm_h
         description: Intensité de pluie (mm/h) — Weather Underground.
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "precip_rate_mm_h >= 0"
       - name: precip_accum_mm
         description: Cumul de pluie depuis minuit (mm) — Weather Underground.
+        data_type: numeric(6, 2)
+        constraints:
+          - type: check
+            expression: "precip_accum_mm >= 0"
       - name: uv_index
         description: Indice UV — Weather Underground.
+        data_type: numeric(4, 1)
+        constraints:
+          - type: check
+            expression: "uv_index >= 0"
       - name: solar_radiation_wm2
         description: Rayonnement solaire (W/m²) — Weather Underground.
+        data_type: numeric(6, 1)
+        constraints:
+          - type: check
+            expression: "solar_radiation_wm2 >= 0"
       - name: visibility_m
         description: Visibilité (m) — station synoptique.
+        data_type: numeric(7, 0)
+        constraints:
+          - type: check
+            expression: "visibility_m >= 0"
       - name: cloud_cover_octas
-        description: Nébulosité (octas) — station synoptique.
+        description: Nébulosité (octas, 9 = ciel invisible) — station synoptique.
+        data_type: numeric(2, 0)
+        constraints:
+          - type: check
+            expression: "cloud_cover_octas between 0 and 9"
       - name: present_weather_code
         description: Code OMM du temps présent — station synoptique.
+        data_type: text
       - name: snow_depth_cm
         description: Hauteur de neige (cm) — station synoptique.
+        data_type: numeric(5, 1)
+        constraints:
+          - type: check
+            expression: "snow_depth_cm >= 0"
       - name: source_file
         description: Fichier source dans le bucket S3 (Weather Underground).
+        data_type: text
       - name: source_record_id
         description: Identifiant Airbyte de l'enregistrement brut d'origine.
+        data_type: varchar
+        constraints:
+          - type: not_null
       - name: loaded_at
         description: Date et heure du chargement par Airbyte.
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null

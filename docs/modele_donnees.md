@@ -11,7 +11,7 @@ en étoile final.
 | `seeds` | dbt (seed) | métadonnées des stations Weather Underground fournies par GreenAndCoop | table |
 | `staging` | dbt | une table par source : champs renommés, valeurs converties en nombres, unités harmonisées | tables |
 | `intermediate` | dbt | les deux sources réunies au même format | vues |
-| `marts` | dbt | **schéma en étoile** pour les Data Scientists | tables |
+| `marts` | dbt | **schéma en étoile** pour les Data Scientists, et table de qualité par station et par jour | tables, avec contraintes et index |
 
 ```mermaid
 flowchart LR
@@ -36,6 +36,7 @@ flowchart LR
         G[dim_weather_stations]
         H[dim_date]
         I[fct_weather_observations]
+        J[rpt_station_daily_quality]
     end
     R1 --> A & B
     R2 --> D
@@ -46,6 +47,7 @@ flowchart LR
     E --> F
     E --> G
     F --> H & I
+    G & H & I --> J
 ```
 
 ## 2. Schéma en étoile (`marts`)
@@ -54,6 +56,8 @@ flowchart LR
 erDiagram
     dim_weather_stations ||--o{ fct_weather_observations : station_key
     dim_date ||--o{ fct_weather_observations : date_key
+    dim_weather_stations ||--o{ rpt_station_daily_quality : station_key
+    dim_date ||--o{ rpt_station_daily_quality : date_key
 
     dim_weather_stations {
         text station_key PK
@@ -68,6 +72,7 @@ erDiagram
         numeric longitude
         numeric elevation_m
         text timezone
+        integer expected_interval_minutes
         text hardware
         text software
     }
@@ -94,6 +99,15 @@ erDiagram
         numeric precip_1h_mm
         numeric solar_radiation_wm2
         timestamptz loaded_at
+    }
+    rpt_station_daily_quality {
+        text station_key PK
+        integer date_key PK
+        integer nb_expected
+        bigint nb_observations
+        numeric completeness_pct
+        bigint nb_irregular_intervals
+        bigint nb_missing_wind_direction
     }
 ```
 
@@ -122,6 +136,10 @@ sont des grandeurs différentes.
 Horodatage : `observed_at` est en **UTC** (comparable entre stations), `observed_at_local` en heure
 locale de la station. `date_key` correspond au jour **local**.
 
+Clé : `observation_key` est un hachage de la source, de la station et de l'instant du relevé en
+secondes depuis 1970 (`extract(epoch from observed_at)`). Elle ne dépend donc pas du fuseau horaire
+de la session PostgreSQL.
+
 Traçabilité : `source_file` (CSV d'origine sur S3), `source_record_id` (identifiant Airbyte),
 `loaded_at` (date de chargement, utile pour mesurer le délai de mise à disposition).
 
@@ -142,7 +160,75 @@ GreenAndCoop : ville, coordonnées, altitude, matériel, logiciel.
 Année, trimestre, mois et nom du mois, semaine ISO, jour du mois, jour de la semaine (1 = lundi) et
 son nom, indicateur de week-end.
 
-## 3. Interroger le schéma
+### `rpt_station_daily_quality` – la qualité par station et par jour (26 lignes)
+
+Une ligne par station et par jour local de la période couverte par sa source, **même un jour sans
+aucun relevé** (c'est ce qui permet de détecter une journée manquante).
+
+| Colonne | Contenu |
+|---|---|
+| `nb_expected` | relevés attendus : créneaux de la station (toutes les 5, 10 ou 60 min) dans la partie du jour couverte par la source |
+| `nb_observations` | relevés reçus |
+| `completeness_pct` | taux de complétude |
+| `nb_irregular_intervals`, `max_interval_minutes` | écarts entre deux relevés différents du rythme attendu, et le plus long |
+| `nb_missing_*` | relevés sans température, humidité, pression, vitesse ou direction du vent |
+
+Constats actuels : toutes les stations sont complètes à 100 %, sauf Ichtegem (99,0 % le 02/10 et
+98,6 % le 03/10, avec des trous jusqu'à 27 min ; 98,9 % le 07/10) et Lille-Lesquin le 07/10 (93,3 %).
+88 relevés n'ont pas de direction du vent (23 InfoClimat, 65 Weather Underground).
+
+## 3. Intégrité, contrôles et performances
+
+### Contraintes physiques (PostgreSQL)
+
+Déclarées dans les contrats dbt des marts (`contract: enforced: true`) : dbt crée les tables avec
+ces contraintes, et PostgreSQL refuse toute ligne qui les viole, même si les tests dbt ne sont pas
+lancés.
+
+| Table | Clé primaire | Unicité | Clés étrangères | NOT NULL | CHECK |
+|---|---|---|---|---|---|
+| `dim_weather_stations` | `station_key` | (`source`, `station_id`) | — | clés, nom, source, type, fuseau, intervalle | source et type autorisés, latitude, longitude, intervalle > 0 |
+| `dim_date` | `date_key` | `date_day` | — | `date_day` | trimestre, mois, jour du mois, jour de la semaine |
+| `fct_weather_observations` | `observation_key` | (`station_key`, `observed_at`) | `station_key` → stations, `date_key` → dates | clés, instants, traçabilité | 16 mesures : limites physiques (humidité 0-100 %, température -90 à 60 °C, pression 850-1 100 hPa, valeurs ≥ 0…) |
+| `rpt_station_daily_quality` | (`station_key`, `date_key`) | — | → stations, → dates | clés | compteurs ≥ 0 |
+
+### Tests de cohérence (dbt)
+
+| Contrôle | Où | Exemple |
+|---|---|---|
+| Unicité et non-nullité des clés | chaque couche | un relevé par station et par instant |
+| Valeurs autorisées | stations | type `amateur` / `officielle` |
+| **Plages de valeurs métier** | `int_weather_observations_unioned` (les 2 sources) | humidité 0-100 %, température -40 à 50 °C, pression 900-1 100 hPa, vent 0-200 km/h… |
+| **Cohérence entre mesures** | idem | point de rosée ≤ température (+ 0,5 °C), rafales ≥ vent moyen |
+| **Aucune perte à la conversion** | test `assert_wu_conversion_sans_perte` | une valeur présente dans `raw` ne doit pas devenir NULL |
+| **Complétude temporelle** | `rpt_station_daily_quality` | aucun jour sans relevé (erreur) ; au moins 90 % des relevés attendus par jour (avertissement) |
+| Relations | faits → dimensions | chaque `station_key` et `date_key` existe dans sa dimension |
+
+Les **contraintes** rejettent l'impossible ; les **tests** rejettent l'invraisemblable pour la région
+et vérifient ce qu'une contrainte ne sait pas exprimer (comparaisons entre tables, complétude).
+
+### Index
+
+Configurés dans dbt, sur la table de faits (les dimensions, minuscules, n'ont que leurs clés) :
+
+| Index | Origine | Sert à |
+|---|---|---|
+| `observation_key` (unique) | clé primaire | retrouver un relevé |
+| (`station_key`, `observed_at`) (unique) | contrainte d'unicité | jointure avec les stations, « une station sur une période » |
+| `date_key` | `config(indexes=…)` dans `fct_weather_observations.sql` | jointure avec le calendrier, filtres et agrégations par jour |
+
+Mesures `EXPLAIN ANALYZE` sur une copie d'un million de lignes (4 ans de relevés simulés) :
+
+| Requête | Sans index | Avec index |
+|---|---|---|
+| Une station sur une semaine, moyenne horaire | 88 ms | 3,5 ms |
+| Un jour, toutes les stations | 82 ms | 1,5 ms |
+| Un mois, moyenne par jour | 90 ms | 18 ms |
+
+Les trois index pèsent 132 Mo pour 137 Mo de table, surtout à cause des clés hachées en texte (58 et
+67 Mo contre 7 Mo pour `date_key`, un entier) : pas d'index supplémentaire sans besoin mesuré.
+
+## 4. Interroger le schéma
 
 Connexion en lecture seule avec le rôle `ds_reader` (Data Scientists, SageMaker plus tard).
 
@@ -179,6 +265,20 @@ group by 1, 2, 3
 order by 1, 3;
 ```
 
+**Taux de complétude et valeurs manquantes par station :**
+
+```sql
+select
+    station_name,
+    sum(nb_observations)                                        as releves,
+    sum(nb_expected)                                            as attendus,
+    round(100.0 * sum(nb_observations) / sum(nb_expected), 1)   as completude_pct,
+    sum(nb_missing_wind_direction)                              as sans_direction_vent
+from marts.rpt_station_daily_quality
+group by 1
+order by 4;
+```
+
 **Depuis Python (pandas) :**
 
 ```python
@@ -200,7 +300,7 @@ releves = pd.read_sql(
 )
 ```
 
-## 4. Reconstruire
+## 5. Reconstruire
 
 ```powershell
 .\scripts\dbt.ps1 build

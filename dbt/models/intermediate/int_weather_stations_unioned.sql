@@ -16,6 +16,8 @@ with infoclimat as (
         longitude,
         elevation_m,
         'Europe/Paris'                                                  as timezone,
+        -- Rythme observé dans les données : 1 h pour la station synoptique, 10 min pour StatIC
+        case source_station_type when 'synop' then 60 else 10 end       as expected_interval_minutes,
         cast(null as text)                                              as hardware,
         cast(null as text)                                              as software,
         data_provider,
@@ -41,6 +43,7 @@ weather_underground as (
         longitude,
         elevation_m,
         timezone,
+        expected_interval_minutes,
         hardware,
         software,
         'wunderground.com'                                              as data_provider,
