@@ -268,6 +268,50 @@ Mais un index a un coût : il prend de la place (ici presque autant que la table
 `EXPLAIN ANALYZE` devant une requête montre si PostgreSQL utilise un index (`Index Scan`) ou lit
 toute la table (`Seq Scan`), et combien de temps il met.
 
+## Tests dbt, documentation et lineage
+
+### Les deux familles de tests
+
+| Famille | Ce que c'est | Exemples du projet |
+|---|---|---|
+| **Tests standards** (fournis par dbt) | quatre tests prêts à l'emploi, déclarés en une ligne dans un fichier YAML | `unique`, `not_null`, `relationships` (la clé existe dans l'autre table), `accepted_values` |
+| **Tests métier** (écrits pour le projet) | des règles propres au domaine : un test échoue si sa requête SQL renvoie au moins une ligne | humidité ≤ 100 %, point de rosée ≤ température, pas de saut brutal, stations voisines cohérentes |
+
+Un test métier peut être **singulier** (un fichier SQL pour un cas précis, dans `tests/`) ou
+**générique** (une règle paramétrable réutilisable sur plusieurs colonnes, dans `tests/generic/`,
+comme `variation_max_entre_releves`).
+
+### Gravité
+
+- `error` : le build s'arrête, et ce qui dépend du test n'est pas construit.
+- `warn` : avertissement, le build continue ; à examiner.
+- `warn_if` / `error_if` : seuils, par exemple avertir dès 1 ligne et bloquer au-delà de 99.
+- `store_failures` : les lignes en défaut sont gardées dans une table pour l'analyse.
+
+Un test en échec ne s'ignore pas : on corrige la donnée ou la règle.
+
+### La documentation
+
+dbt génère un **site web** à partir des descriptions écrites dans les fichiers YAML : chaque table,
+chaque colonne, chaque test, le code SQL de chaque modèle.
+
+- `dbt docs generate` construit le site ; `dbt docs serve` l'affiche dans le navigateur.
+- Les blocs `{% docs nom %}…{% enddocs %}` permettent d'écrire une définition une seule fois et de
+  la réutiliser partout.
+- `persist_docs` copie les descriptions dans la base (commentaires PostgreSQL).
+
+### Le lineage
+
+Le **lineage** (lignage) est le graphe qui montre d'où vient chaque table : les sources à gauche,
+puis chaque transformation, jusqu'aux tables finales à droite. dbt le déduit tout seul des `ref()`
+et `source()` du code.
+
+Il sert à :
+
+- **vérifier la cohérence** : chaque couche ne doit lire que la précédente ;
+- **mesurer l'impact** d'un changement : si une source change, on voit tout ce qui en dépend ;
+- **expliquer** le pipeline (démo, soutenance).
+
 ## IAM (gestion des droits AWS)
 
 ### À quoi ça sert

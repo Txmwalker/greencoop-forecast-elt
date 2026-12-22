@@ -14,9 +14,23 @@ models:
               arguments:
                 values: ["static", "synop"]
       - name: elevation_m
-        description: Altitude en mètres.
+        description: '{{ doc("elevation_m") }}'
       - name: loaded_at
-        description: Date et heure du chargement par Airbyte.
+        description: '{{ doc("loaded_at") }}'
+      - name: station_name
+        description: '{{ doc("station_name") }}'
+      - name: latitude
+        description: '{{ doc("latitude") }}'
+      - name: longitude
+        description: '{{ doc("longitude") }}'
+      - name: data_provider
+        description: '{{ doc("data_provider") }}'
+      - name: license
+        description: '{{ doc("license") }}'
+      - name: license_url
+        description: '{{ doc("license_url") }}'
+      - name: metadata_url
+        description: '{{ doc("metadata_url") }}'
 
   - name: stg_infoclimat__observations
     description: >
@@ -31,6 +45,11 @@ models:
         description: Identifiant InfoClimat de la station.
         data_tests:
           - not_null
+          # Chaque relevé appartient à une station décrite dans le JSON.
+          - relationships:
+              arguments:
+                to: ref('stg_infoclimat__stations')
+                field: station_id
       - name: observed_at
         description: Date et heure du relevé (horodatage avec fuseau, source en UTC).
         data_tests:

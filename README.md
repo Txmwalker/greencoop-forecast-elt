@@ -23,6 +23,7 @@ les transforme et les teste avec dbt, pour les modèles de prévision de demande
 │   ├── seeds/                       métadonnées des stations Weather Underground
 │   └── macros/                      conversions d'unités, noms des schémas
 ├── docs/modele_donnees.md           couches, schéma en étoile, exemples de requêtes
+├── docs/qualite_donnees.md          tests, anomalies corrigées, taux d'erreur, documentation dbt
 ├── scripts/dbt.ps1                  lance dbt avec les variables de .env
 ├── scripts/split_wunderground_excel.py  Excel Weather Underground → un CSV par feuille (sans perte)
 ├── scripts/fix-docker-sockets.ps1   dépannage Docker Desktop (voir plus bas)
@@ -87,6 +88,17 @@ intermediate, marts). À lancer après chaque synchronisation Airbyte :
 
 ```powershell
 .\scripts\dbt.ps1 build
+```
+
+Générer et afficher la documentation dbt (modèles, colonnes, tests, graphe de lineage), puis ouvrir
+<http://localhost:8082> :
+
+```powershell
+.\scripts\dbt.ps1 docs generate
+```
+
+```powershell
+.\scripts\dbt.ps1 docs serve --port 8082
 ```
 
 ### 5. Fichiers sources sur S3

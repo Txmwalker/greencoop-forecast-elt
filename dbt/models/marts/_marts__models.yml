@@ -16,6 +16,10 @@ models:
     constraints:
       - type: unique
         columns: [source, station_id]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ["source", "station_id"]
     columns:
       - name: station_key
         description: Clé de la station (hachage de la source et de l'identifiant).
@@ -26,19 +30,19 @@ models:
           - unique
           - not_null
       - name: station_id
-        description: Identifiant de la station chez sa source (ex. 07015, ILAMAD25).
+        description: '{{ doc("station_id") }}'
         data_type: text
         constraints:
           - type: not_null
         data_tests:
           - not_null
       - name: station_name
-        description: Nom de la station.
+        description: '{{ doc("station_name") }}'
         data_type: text
         constraints:
           - type: not_null
       - name: source
-        description: Source des données — infoclimat ou weather_underground.
+        description: '{{ doc("source") }}'
         data_type: text
         constraints:
           - type: not_null
@@ -49,7 +53,7 @@ models:
               arguments:
                 values: ["infoclimat", "weather_underground"]
       - name: station_type
-        description: amateur ou officielle.
+        description: '{{ doc("station_type") }}'
         data_type: text
         constraints:
           - type: not_null
@@ -63,63 +67,61 @@ models:
         description: Vrai pour une station amateur (semi-professionnelle).
         data_type: boolean
       - name: source_station_type
-        description: Type de station tel que nommé par la source (static, synop, personal weather station).
+        description: '{{ doc("source_station_type") }}'
         data_type: text
       - name: city
-        description: Ville (fournie pour les stations Weather Underground).
+        description: '{{ doc("city") }}'
         data_type: text
       - name: state
-        description: Région ou État ; non renseigné (« -/- ») pour les stations Weather Underground.
+        description: '{{ doc("state") }}'
         data_type: text
       - name: country
-        description: Code pays ISO (FR, BE).
+        description: '{{ doc("country") }}'
         data_type: text
       - name: latitude
-        description: Latitude en degrés décimaux.
+        description: '{{ doc("latitude") }}'
         data_type: numeric(9, 6)
         constraints:
           - type: check
             expression: "latitude between -90 and 90"
       - name: longitude
-        description: Longitude en degrés décimaux.
+        description: '{{ doc("longitude") }}'
         data_type: numeric(9, 6)
         constraints:
           - type: check
             expression: "longitude between -180 and 180"
       - name: elevation_m
-        description: Altitude en mètres.
+        description: '{{ doc("elevation_m") }}'
         data_type: numeric(6, 1)
       - name: timezone
-        description: Fuseau horaire de la station (sert à calculer l'heure locale).
+        description: '{{ doc("timezone") }}'
         data_type: text
         constraints:
           - type: not_null
       - name: expected_interval_minutes
-        description: >
-          Intervalle attendu entre deux relevés, en minutes : 5 (Weather Underground), 10 (StatIC),
-          60 (station synoptique). Référence des contrôles de complétude.
+        description: '{{ doc("expected_interval_minutes") }}'
         data_type: integer
         constraints:
           - type: not_null
           - type: check
             expression: "expected_interval_minutes > 0"
       - name: hardware
-        description: Matériel de la station (Weather Underground).
+        description: '{{ doc("hardware") }}'
         data_type: text
       - name: software
-        description: Logiciel de la station (Weather Underground).
+        description: '{{ doc("software") }}'
         data_type: text
       - name: data_provider
-        description: Fournisseur des données (infoclimat.fr, wunderground.com).
+        description: '{{ doc("data_provider") }}'
         data_type: text
       - name: license
-        description: Licence des données (InfoClimat).
+        description: '{{ doc("license") }}'
         data_type: text
       - name: license_url
-        description: Lien vers le texte de la licence.
+        description: '{{ doc("license_url") }}'
         data_type: text
       - name: metadata_url
-        description: Page de métadonnées de la station chez InfoClimat.
+        description: '{{ doc("metadata_url") }}'
         data_type: text
 
   - name: dim_date
@@ -142,23 +144,32 @@ models:
         constraints:
           - type: not_null
           - type: unique
+        data_tests:
+          - unique
+          - not_null
       - name: year
+        description: Année.
         data_type: integer
       - name: quarter
+        description: Trimestre (1 à 4).
         data_type: integer
         constraints:
           - type: check
             expression: "quarter between 1 and 4"
       - name: month
+        description: Mois (1 à 12).
         data_type: integer
         constraints:
           - type: check
             expression: "month between 1 and 12"
       - name: month_name
+        description: Nom du mois en français.
         data_type: text
       - name: iso_week
+        description: Numéro de semaine ISO.
         data_type: integer
       - name: day_of_month
+        description: Jour du mois (1 à 31).
         data_type: integer
         constraints:
           - type: check
@@ -170,6 +181,7 @@ models:
           - type: check
             expression: "day_of_week between 1 and 7"
       - name: day_name
+        description: Nom du jour en français.
         data_type: text
       - name: is_weekend
         description: Vrai le samedi et le dimanche.
@@ -188,6 +200,18 @@ models:
       # cette contrainte sert aussi aux requêtes filtrées par station et par période.
       - type: unique
         columns: [station_key, observed_at]
+    data_tests:
+      # Règle métier : quand le vent souffle, sa direction doit être connue (par vent calme, elle
+      # n'existe pas). Avertissement dès la première anomalie, erreur au-delà de 2 % des relevés.
+      # Les lignes en défaut sont conservées dans le schéma dbt_test__audit pour analyse.
+      - dbt_utils.expression_is_true:
+          name: metier_direction_vent_connue_si_vent
+          arguments:
+            expression: "wind_direction_deg is not null or wind_speed_kmh = 0"
+          config:
+            warn_if: ">0"
+            error_if: ">99"
+            store_failures: true
     columns:
       - name: observation_key
         description: >
@@ -240,114 +264,145 @@ models:
         constraints:
           - type: not_null
       - name: temperature_c
-        description: Température de l'air (°C).
+        description: '{{ doc("temperature_c") }}'
         data_type: numeric(5, 2)
         constraints:
           - type: check
             expression: "temperature_c between -90 and 60"
+        data_tests:
+          # Valeur critique pour la prévision : obligatoire.
+          - not_null
+          # Saut de plus de 6 °C entre deux relevés espacés d'une heure au plus : suspect.
+          - variation_max_entre_releves:
+              name: metier_saut_temperature
+              arguments:
+                max_variation: 6
+              config:
+                severity: warn
+                store_failures: true
       - name: dew_point_c
-        description: Point de rosée (°C).
+        description: '{{ doc("dew_point_c") }}'
         data_type: numeric(5, 2)
         constraints:
           - type: check
             expression: "dew_point_c between -100 and 60"
       - name: humidity_pct
-        description: Humidité relative (%).
+        description: '{{ doc("humidity_pct") }}'
         data_type: numeric(5, 2)
         constraints:
           - type: check
             expression: "humidity_pct between 0 and 100"
+        data_tests:
+          - not_null
+          - variation_max_entre_releves:
+              name: metier_saut_humidite
+              arguments:
+                max_variation: 35
+              config:
+                severity: warn
+                store_failures: true
       - name: pressure_hpa
-        description: Pression (hPa).
+        description: '{{ doc("pressure_hpa") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "pressure_hpa between 850 and 1100"
+        data_tests:
+          - not_null
+          - variation_max_entre_releves:
+              name: metier_saut_pression
+              arguments:
+                max_variation: 3
+              config:
+                severity: warn
+                store_failures: true
       - name: wind_speed_kmh
-        description: Vitesse moyenne du vent (km/h).
+        description: '{{ doc("wind_speed_kmh") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "wind_speed_kmh >= 0"
+        data_tests:
+          - not_null
       - name: wind_gust_kmh
-        description: Rafales (km/h).
+        description: '{{ doc("wind_gust_kmh") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "wind_gust_kmh >= 0"
       - name: wind_direction_deg
-        description: Direction du vent (degrés, 0 = nord).
+        description: '{{ doc("wind_direction_deg") }}'
         data_type: numeric(4, 1)
         constraints:
           - type: check
             expression: "wind_direction_deg between 0 and 360"
       - name: precip_1h_mm
-        description: Précipitations sur 1 heure (mm) — InfoClimat.
+        description: '{{ doc("precip_1h_mm") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "precip_1h_mm >= 0"
       - name: precip_3h_mm
-        description: Précipitations sur 3 heures (mm) — InfoClimat.
+        description: '{{ doc("precip_3h_mm") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "precip_3h_mm >= 0"
       - name: precip_rate_mm_h
-        description: Intensité de pluie (mm/h) — Weather Underground.
+        description: '{{ doc("precip_rate_mm_h") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "precip_rate_mm_h >= 0"
       - name: precip_accum_mm
-        description: Cumul de pluie depuis minuit (mm) — Weather Underground.
+        description: '{{ doc("precip_accum_mm") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "precip_accum_mm >= 0"
       - name: uv_index
-        description: Indice UV — Weather Underground.
+        description: '{{ doc("uv_index") }}'
         data_type: numeric(4, 1)
         constraints:
           - type: check
             expression: "uv_index >= 0"
       - name: solar_radiation_wm2
-        description: Rayonnement solaire (W/m²) — Weather Underground.
+        description: '{{ doc("solar_radiation_wm2") }}'
         data_type: numeric(6, 1)
         constraints:
           - type: check
             expression: "solar_radiation_wm2 >= 0"
       - name: visibility_m
-        description: Visibilité (m) — station synoptique.
+        description: '{{ doc("visibility_m") }}'
         data_type: numeric(7, 0)
         constraints:
           - type: check
             expression: "visibility_m >= 0"
       - name: cloud_cover_octas
-        description: Nébulosité (octas, 9 = ciel invisible) — station synoptique.
+        description: '{{ doc("cloud_cover_octas") }}'
         data_type: numeric(2, 0)
         constraints:
           - type: check
             expression: "cloud_cover_octas between 0 and 9"
       - name: present_weather_code
-        description: Code OMM du temps présent — station synoptique.
+        description: '{{ doc("present_weather_code") }}'
         data_type: text
       - name: snow_depth_cm
-        description: Hauteur de neige (cm) — station synoptique.
+        description: '{{ doc("snow_depth_cm") }}'
         data_type: numeric(5, 1)
         constraints:
           - type: check
             expression: "snow_depth_cm >= 0"
       - name: source_file
-        description: Fichier source dans le bucket S3 (Weather Underground).
+        description: '{{ doc("source_file") }}'
         data_type: text
       - name: source_record_id
-        description: Identifiant Airbyte de l'enregistrement brut d'origine.
+        description: '{{ doc("source_record_id") }}'
         data_type: varchar
         constraints:
           - type: not_null
       - name: loaded_at
-        description: Date et heure du chargement par Airbyte.
+        description: '{{ doc("loaded_at") }}'
         data_type: timestamp with time zone
         constraints:
           - type: not_null

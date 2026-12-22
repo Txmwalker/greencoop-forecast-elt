@@ -81,7 +81,10 @@ daily_counts as (
         count(*) filter (where humidity_pct is null)                as nb_missing_humidity,
         count(*) filter (where pressure_hpa is null)                as nb_missing_pressure,
         count(*) filter (where wind_speed_kmh is null)              as nb_missing_wind_speed,
-        count(*) filter (where wind_direction_deg is null)          as nb_missing_wind_direction
+        -- Par vent calme, la direction n'existe pas : seule une direction absente alors que le
+        -- vent souffle est une donnée manquante.
+        count(*) filter (where wind_direction_deg is null and wind_speed_kmh > 0) as nb_missing_wind_direction,
+        count(*) filter (where wind_speed_kmh = 0)                  as nb_calm_observations
     from observations
     group by station_key, date_key
 
@@ -130,7 +133,8 @@ select
     coalesce(daily_counts.nb_missing_humidity, 0)                   as nb_missing_humidity,
     coalesce(daily_counts.nb_missing_pressure, 0)                   as nb_missing_pressure,
     coalesce(daily_counts.nb_missing_wind_speed, 0)                 as nb_missing_wind_speed,
-    coalesce(daily_counts.nb_missing_wind_direction, 0)             as nb_missing_wind_direction
+    coalesce(daily_counts.nb_missing_wind_direction, 0)             as nb_missing_wind_direction,
+    coalesce(daily_counts.nb_calm_observations, 0)                  as nb_calm_observations
 from station_days
 left join daily_counts
     on station_days.station_key = daily_counts.station_key

@@ -10,6 +10,16 @@ sources:
         description: >
           Le fichier JSON entier, en une seule ligne : une colonne par clé de premier niveau.
           Remplacée à chaque synchro (Full refresh | Overwrite).
+        data_tests:
+          # L'API InfoClimat signale ses problèmes dans `errors` : la liste doit être vide.
+          - dbt_utils.expression_is_true:
+              name: source_infoclimat_sans_erreur_api
+              arguments:
+                expression: "jsonb_array_length(errors) = 0"
+          - dbt_utils.expression_is_true:
+              name: source_infoclimat_contient_des_stations
+              arguments:
+                expression: "jsonb_array_length(stations) > 0"
         columns:
           - name: stations
             description: Tableau JSON des stations (id, nom, type, coordonnées, altitude, licence).
@@ -25,7 +35,22 @@ sources:
             description: Libellé et unité de chaque variable (ex. temperature → degC).
           - name: status
             description: Statut renvoyé par l'API InfoClimat (`OK`).
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: ["OK"]
+          - name: errors
+            description: Liste des erreurs renvoyées par l'API InfoClimat (vide si tout va bien).
+          - name: data
+            description: Champ `data` de l'API InfoClimat, vide pour cet export (les relevés sont dans `hourly`).
+          - name: _airbyte_meta
+            description: '{{ doc("_airbyte_meta") }}'
+          - name: _airbyte_generation_id
+            description: '{{ doc("_airbyte_generation_id") }}'
           - name: _airbyte_raw_id
             description: Identifiant unique de l'enregistrement, ajouté par Airbyte.
+            data_tests:
+              - unique
+              - not_null
           - name: _airbyte_extracted_at
             description: Date et heure de l'extraction par Airbyte.

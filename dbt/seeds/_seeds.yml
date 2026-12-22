@@ -38,3 +38,19 @@ seeds:
         description: Longitude en degrés décimaux (est positif).
       - name: elevation_m
         description: Altitude indiquée par Weather Underground, supposée en mètres.
+      - name: station_name
+        description: '{{ doc("station_name") }}'
+      - name: city
+        description: '{{ doc("city") }}'
+      - name: state
+        description: '{{ doc("state") }}'
+      - name: country
+        description: '{{ doc("country") }}'
+      - name: hardware
+        description: '{{ doc("hardware") }}'
+      - name: software
+        description: '{{ doc("software") }}'
+      - name: timezone
+        description: '{{ doc("timezone") }}'
+      - name: expected_interval_minutes
+        description: '{{ doc("expected_interval_minutes") }}'

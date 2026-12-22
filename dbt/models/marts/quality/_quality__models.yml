@@ -37,6 +37,10 @@ models:
             to_columns: [station_key]
         data_tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_weather_stations')
+                field: station_key
       - name: date_key
         description: Clé vers dim_date (jour local).
         data_type: integer
@@ -47,13 +51,21 @@ models:
             to_columns: [date_key]
         data_tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
       - name: station_id
+        description: Identifiant de la station chez sa source (copié de la dimension pour la lecture).
         data_type: text
       - name: station_name
+        description: Nom de la station (copié de la dimension pour la lecture).
         data_type: text
       - name: source
+        description: Source des données (infoclimat ou weather_underground).
         data_type: text
       - name: date_day
+        description: Le jour (heure locale).
         data_type: date
       - name: expected_interval_minutes
         description: Intervalle attendu entre deux relevés de la station (minutes).
@@ -94,5 +106,10 @@ models:
         description: Relevés sans vitesse du vent.
         data_type: bigint
       - name: nb_missing_wind_direction
-        description: Relevés sans direction du vent.
+        description: >
+          Relevés sans direction du vent alors que le vent souffle (vitesse > 0). Par vent calme,
+          l'absence de direction est normale et n'est pas comptée.
+        data_type: bigint
+      - name: nb_calm_observations
+        description: Relevés par vent calme (vitesse nulle).
         data_type: bigint

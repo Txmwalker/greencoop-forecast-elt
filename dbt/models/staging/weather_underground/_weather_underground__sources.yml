@@ -27,7 +27,47 @@ sources:
               - not_null
           - name: _ab_source_file_last_modified
             description: Date de dépôt du CSV sur S3.
+          - name: Temperature
+            quote: true
+            description: Température brute, texte en °F (ex. « 56.8 °F »).
+          - name: Dew_Point
+            quote: true
+            description: Point de rosée brut, texte en °F (colonne « Dew Point » de l'Excel).
+          - name: Humidity
+            quote: true
+            description: Humidité relative brute, texte en % (ex. « 87 % »).
+          - name: Pressure
+            quote: true
+            description: Pression brute, texte en pouces de mercure (ex. « 29.48 in »).
+          - name: Wind
+            quote: true
+            description: Direction du vent brute, point cardinal en texte (NNW, West…).
+          - name: Speed
+            quote: true
+            description: Vitesse du vent brute, texte en mph.
+          - name: Gust
+            quote: true
+            description: Rafales brutes, texte en mph.
+          - name: Precip__Rate_
+            quote: true
+            description: Intensité de pluie brute, texte en pouces par heure (colonne « Precip. Rate. »).
+          - name: Precip__Accum_
+            quote: true
+            description: Cumul de pluie brut depuis minuit, texte en pouces (colonne « Precip. Accum. »).
+          - name: UV
+            quote: true
+            description: Indice UV brut.
+          - name: Solar
+            quote: true
+            description: Rayonnement solaire brut, texte en w/m².
+          - name: _airbyte_meta
+            description: '{{ doc("_airbyte_meta") }}'
+          - name: _airbyte_generation_id
+            description: '{{ doc("_airbyte_generation_id") }}'
           - name: _airbyte_raw_id
             description: Identifiant unique de l'enregistrement, ajouté par Airbyte.
+            data_tests:
+              - unique
+              - not_null
           - name: _airbyte_extracted_at
             description: Date et heure de l'extraction par Airbyte.

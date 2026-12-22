@@ -27,9 +27,14 @@ models:
       +schema: intermediate
       +materialized: view
     # Schéma en étoile exploité par les Data Scientists.
+    # persist_docs : les descriptions dbt deviennent des commentaires PostgreSQL (COMMENT ON),
+    # visibles dans pgAdmin ou depuis SageMaker sans passer par dbt.
     marts:
       +schema: marts
       +materialized: table
+      +persist_docs:
+        relation: true
+        columns: true
 
 seeds:
   greencoop_forecast:

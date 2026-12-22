@@ -13,9 +13,29 @@ models:
           - unique
           - not_null
       - name: timezone
-        description: Fuseau horaire de la station, pour convertir ses heures locales en UTC.
+        description: '{{ doc("timezone") }}'
         data_tests:
           - not_null
+      - name: station_name
+        description: '{{ doc("station_name") }}'
+      - name: city
+        description: '{{ doc("city") }}'
+      - name: state
+        description: '{{ doc("state") }}'
+      - name: country
+        description: '{{ doc("country") }}'
+      - name: latitude
+        description: '{{ doc("latitude") }}'
+      - name: longitude
+        description: '{{ doc("longitude") }}'
+      - name: elevation_m
+        description: '{{ doc("elevation_m") }}'
+      - name: hardware
+        description: '{{ doc("hardware") }}'
+      - name: software
+        description: '{{ doc("software") }}'
+      - name: expected_interval_minutes
+        description: '{{ doc("expected_interval_minutes") }}'
 
   - name: stg_weather_underground__observations
     description: >
@@ -30,6 +50,12 @@ models:
         description: Nom du fichier Excel d'origine (identifie la station).
         data_tests:
           - not_null
+          # Chaque fichier de relevés correspond à une station du seed : sinon, ses relevés
+          # n'auraient pas de station.
+          - relationships:
+              arguments:
+                to: ref('stg_weather_underground__stations')
+                field: source_file_name
       - name: sheet_name
         description: Nom de la feuille Excel d'origine (DDMMYY), seule trace de la date.
         data_tests:

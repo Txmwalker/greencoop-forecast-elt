@@ -23,7 +23,7 @@ flowchart LR
         S1[weather_underground_stations]
     end
     subgraph staging
-        A[stg_infoclimat__stations]
+        A[stg_infoclimat__stations].
         B[stg_infoclimat__observations]
         C[stg_weather_underground__stations]
         D[stg_weather_underground__observations]
@@ -133,6 +133,9 @@ de la source :
 Les précipitations ne sont pas fusionnées : « pluie sur 1 h », « intensité » et « cumul depuis minuit »
 sont des grandeurs différentes.
 
+Direction du vent : **vide par vent calme** (vitesse nulle), car les capteurs renvoient alors une
+direction sans signification (0 de convention, girouette figée). La valeur d'origine reste dans `raw`.
+
 Horodatage : `observed_at` est en **UTC** (comparable entre stations), `observed_at_local` en heure
 locale de la station. `date_key` correspond au jour **local**.
 
@@ -171,11 +174,12 @@ aucun relevé** (c'est ce qui permet de détecter une journée manquante).
 | `nb_observations` | relevés reçus |
 | `completeness_pct` | taux de complétude |
 | `nb_irregular_intervals`, `max_interval_minutes` | écarts entre deux relevés différents du rythme attendu, et le plus long |
-| `nb_missing_*` | relevés sans température, humidité, pression, vitesse ou direction du vent |
+| `nb_missing_*` | relevés sans température, humidité, pression, vitesse du vent, ou sans direction **alors que le vent souffle** |
+| `nb_calm_observations` | relevés par vent calme (pas de direction attendue) |
 
-Constats actuels : toutes les stations sont complètes à 100 %, sauf Ichtegem (99,0 % le 02/10 et
-98,6 % le 03/10, avec des trous jusqu'à 27 min ; 98,9 % le 07/10) et Lille-Lesquin le 07/10 (93,3 %).
-88 relevés n'ont pas de direction du vent (23 InfoClimat, 65 Weather Underground).
+Constats actuels : complétude globale de 99,8 % ; Ichtegem à 99,5 % (trous jusqu'à 27 min les 02 et
+03/10) et Lille-Lesquin à 98,4 % (arrêt une heure plus tôt le 07/10) ; 58 directions du vent
+manquantes alors que le vent souffle (1,66 %). Détail et analyse : [qualite_donnees.md](qualite_donnees.md).
 
 ## 3. Intégrité, contrôles et performances
 
@@ -199,10 +203,15 @@ lancés.
 | Unicité et non-nullité des clés | chaque couche | un relevé par station et par instant |
 | Valeurs autorisées | stations | type `amateur` / `officielle` |
 | **Plages de valeurs métier** | `int_weather_observations_unioned` (les 2 sources) | humidité 0-100 %, température -40 à 50 °C, pression 900-1 100 hPa, vent 0-200 km/h… |
-| **Cohérence entre mesures** | idem | point de rosée ≤ température (+ 0,5 °C), rafales ≥ vent moyen |
+| **Cohérence entre mesures** | idem | point de rosée ≤ température (+ 0,5 °C), rafales ≥ vent moyen, pas de direction par vent calme |
 | **Aucune perte à la conversion** | test `assert_wu_conversion_sans_perte` | une valeur présente dans `raw` ne doit pas devenir NULL |
 | **Complétude temporelle** | `rpt_station_daily_quality` | aucun jour sans relevé (erreur) ; au moins 90 % des relevés attendus par jour (avertissement) |
-| Relations | faits → dimensions | chaque `station_key` et `date_key` existe dans sa dimension |
+| **Saut entre relevés** | `fct_weather_observations` (test générique maison) | température > 6 °C, humidité > 35 %, pression > 3 hPa en moins d'une heure (avertissement) |
+| **Cohérence spatiale** | test `assert_coherence_spatiale_temperature` | stations à moins de 50 km : écart moyen de température ≤ 2 °C |
+| Valeurs critiques | `fct_weather_observations` | température, humidité, pression, vent obligatoires ; direction connue si le vent souffle (avertissement) |
+| Relations | chaque couche | relevé → station connue ; faits et qualité → dimensions |
+
+Catalogue complet des 94 tests, résultats et anomalies corrigées : [qualite_donnees.md](qualite_donnees.md).
 
 Les **contraintes** rejettent l'impossible ; les **tests** rejettent l'invraisemblable pour la région
 et vérifient ce qu'une contrainte ne sait pas exprimer (comparaisons entre tables, complétude).

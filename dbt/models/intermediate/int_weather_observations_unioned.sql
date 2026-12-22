@@ -93,7 +93,14 @@ select
     unioned.pressure_hpa,
     unioned.wind_speed_kmh,
     unioned.wind_gust_kmh,
-    unioned.wind_direction_deg,
+    -- Par vent calme, la direction n'existe pas. Les capteurs en renvoient pourtant une : 0 à
+    -- Hazebrouck (convention « calme » des messages synop, qui se lirait ici « vent du nord »),
+    -- girouette figée sur sa dernière position à La Madeleine. On la vide (1 431 relevés au
+    -- 18/12/2026) ; la valeur d'origine reste dans raw.
+    case
+        when unioned.wind_speed_kmh = 0 then null
+        else unioned.wind_direction_deg
+    end                                                     as wind_direction_deg,
     unioned.precip_1h_mm,
     unioned.precip_3h_mm,
     unioned.precip_rate_mm_h,
