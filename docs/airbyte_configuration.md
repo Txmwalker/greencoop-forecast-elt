@@ -121,12 +121,33 @@ en SQL, il faut les écrire entre guillemets (`"Temperature"`).
 Mêmes réglages que pour InfoClimat : flux `weather_underground` en `Full refresh | Overwrite`,
 namespace `Destination-defined`, sans préfixe, déclenchement `Manual`.
 
-## 6. État des connexions
+## 6. Le même Airbyte sur AWS
+
+Sur AWS, Airbyte tourne sur une machine EC2 et charge les mêmes fichiers dans RDS. Interface :
+<http://localhost:8001>, à travers le tunnel (voir [deploiement_aws.md](deploiement_aws.md)). Les sources
+et les connexions ont les mêmes réglages qu'en local. Seule la destination change :
+
+| Champ | En local | Sur AWS |
+|---|---|---|
+| Destination name | `PostgreSQL GreenAndCoop - raw` | `RDS GreenAndCoop - raw` |
+| Host | `host.docker.internal` | adresse de la base RDS, `greencoop-db.….eu-north-1.rds.amazonaws.com` |
+| Password | `AIRBYTE_DB_PASSWORD` dans `.env` | secret du compte `airbyte_loader` dans Secrets Manager |
+| SSL / SSL Mode | désactivé / `disable` | activé / `require` : RDS refuse les connexions non chiffrées |
+
+Les mots de passe et les clés se collent avec `.\infra\aws\airbyte.ps1 coller-secrets`, qui les met dans
+le presse-papiers sans les afficher, puis le vide.
+
+Sur AWS, les colonnes de Weather Underground ont été vérifiées avant le premier chargement : toutes sont
+de type `String`.
+
+## 7. État des connexions
 
 | Connexion | Mode | Fréquence | Dernière synchro | Résultat |
 |---|---|---|---|---|
-| InfoClimat → PostgreSQL | `Full refresh \| Overwrite` | manuelle : la source est un export figé (cible en production : toutes les heures) | 11/12/2026 16:09 UTC, depuis le bucket S3 | `succeeded`, 1 enregistrement, 267 Ko, 1 min 44 s |
-| Weather Underground → PostgreSQL | `Full refresh \| Overwrite` | manuelle (même raison) | 11/12/2026 16:45 UTC | `succeeded`, 3 807 lignes issues de 14 CSV |
+| InfoClimat → PostgreSQL local | `Full refresh \| Overwrite` | manuelle : la source est un export figé (cible en production : toutes les heures) | 11/12/2026 16:09 UTC, depuis le bucket S3 | `succeeded`, 1 enregistrement, 267 Ko, 1 min 44 s |
+| Weather Underground → PostgreSQL local | `Full refresh \| Overwrite` | manuelle (même raison) | 11/12/2026 16:45 UTC | `succeeded`, 3 807 lignes issues de 14 CSV |
+| InfoClimat → RDS | `Full refresh \| Overwrite` | manuelle | 23/12/2026 15:48 UTC | `succeeded`, 1 enregistrement |
+| Weather Underground → RDS | `Full refresh \| Overwrite` | manuelle | 23/12/2026 15:50 UTC | `succeeded`, 3 807 lignes |
 
 Erreurs rencontrées et contenu chargé : voir l'étape 1 du [journal de bord](journal_de_bord.md).
 

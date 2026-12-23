@@ -12,3 +12,7 @@ greencoop_forecast:
       password: "{{ env_var('DBT_DB_PASSWORD') }}"
       schema: analytics
       threads: 4
+      # Chiffrement de la connexion. En local : « prefer » (valeur par défaut). Sur AWS :
+      # « verify-full » avec les certificats de RDS, qui garantit aussi l'identité de la base.
+      sslmode: "{{ env_var('POSTGRES_SSLMODE', 'prefer') }}"
+      sslrootcert: "{{ env_var('POSTGRES_SSLROOTCERT', '') }}"

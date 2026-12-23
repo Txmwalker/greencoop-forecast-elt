@@ -1,0 +1,228 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Forecast 2.0 - dbt sur ECS, avec une planification chaque jour
+
+Parameters:
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+  ScheduleState:
+    # À activer une fois les données brutes chargées par Airbyte
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Dépôt privé de l'image Docker (la même que celle testée en local)
+  # ---------------------------------------------------------------------------
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: greencoop-dbt
+      ImageScanningConfiguration:
+        # Recherche les failles connues à chaque envoi
+        ScanOnPush: true
+      # Permet de supprimer la pile en une fois, même si le dépôt contient des images
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules": [{"rulePriority": 1, "description": "Garder les 5 dernieres images",
+            "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 5},
+            "action": {"type": "expire"}}]}
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: greencoop
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /greencoop/dbt
+      RetentionInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # Droits : chaque tâche ne peut lire que les mots de passe dont elle a besoin.
+  # ---------------------------------------------------------------------------
+  DbtExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Demarre la tache dbt et lit le mot de passe de dbt
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: lire-le-mot-de-passe-dbt
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !ImportValue greencoop-dbt-secret-arn
+
+  InitExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Demarre la tache qui cree les comptes de la base
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: lire-les-mots-de-passe-de-la-base
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !ImportValue greencoop-admin-secret-arn
+                  - !ImportValue greencoop-airbyte-secret-arn
+                  - !ImportValue greencoop-dbt-secret-arn
+                  - !ImportValue greencoop-reader-secret-arn
+
+  # ---------------------------------------------------------------------------
+  # Tâche dbt : dbt build (transformations et tests), puis arrêt
+  # ---------------------------------------------------------------------------
+  DbtTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: greencoop-dbt
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      # Taille testée en local avec les mêmes limites
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt DbtExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: dbt
+          Image: !Sub ${Repository.RepositoryUri}:latest
+          Environment:
+            - {Name: POSTGRES_HOST, Value: !ImportValue greencoop-db-endpoint}
+            - {Name: POSTGRES_PORT, Value: "5432"}
+            - {Name: POSTGRES_DB, Value: greencoop_weather}
+            # Connexion chiffrée, et identité de la base vérifiée
+            - {Name: POSTGRES_SSLMODE, Value: verify-full}
+            - {Name: POSTGRES_SSLROOTCERT, Value: /etc/ssl/rds-ca.pem}
+          Secrets:
+            - Name: DBT_DB_USER
+              ValueFrom: !Join ["", [!ImportValue greencoop-dbt-secret-arn, ":username::"]]
+            - Name: DBT_DB_PASSWORD
+              ValueFrom: !Join ["", [!ImportValue greencoop-dbt-secret-arn, ":password::"]]
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: build
+
+  # ---------------------------------------------------------------------------
+  # Tâche d'initialisation : crée les comptes et le schéma raw. Lancée à la main, une fois.
+  # ---------------------------------------------------------------------------
+  InitTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: greencoop-init
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt InitExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: init
+          Image: !Sub ${Repository.RepositoryUri}:latest
+          EntryPoint: [bash]
+          Command: [/app/init/01-init.sh]
+          Environment:
+            - {Name: PGHOST, Value: !ImportValue greencoop-db-endpoint}
+            - {Name: PGSSLMODE, Value: verify-full}
+            - {Name: PGSSLROOTCERT, Value: /etc/ssl/rds-ca.pem}
+            - {Name: POSTGRES_DB, Value: greencoop_weather}
+          Secrets:
+            - Name: POSTGRES_USER
+              ValueFrom: !Join ["", [!ImportValue greencoop-admin-secret-arn, ":username::"]]
+            - Name: PGPASSWORD
+              ValueFrom: !Join ["", [!ImportValue greencoop-admin-secret-arn, ":password::"]]
+            - Name: AIRBYTE_DB_USER
+              ValueFrom: !Join ["", [!ImportValue greencoop-airbyte-secret-arn, ":username::"]]
+            - Name: AIRBYTE_DB_PASSWORD
+              ValueFrom: !Join ["", [!ImportValue greencoop-airbyte-secret-arn, ":password::"]]
+            - Name: DBT_DB_USER
+              ValueFrom: !Join ["", [!ImportValue greencoop-dbt-secret-arn, ":username::"]]
+            - Name: DBT_DB_PASSWORD
+              ValueFrom: !Join ["", [!ImportValue greencoop-dbt-secret-arn, ":password::"]]
+            - Name: READER_DB_USER
+              ValueFrom: !Join ["", [!ImportValue greencoop-reader-secret-arn, ":username::"]]
+            - Name: READER_DB_PASSWORD
+              ValueFrom: !Join ["", [!ImportValue greencoop-reader-secret-arn, ":password::"]]
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: init
+
+  # ---------------------------------------------------------------------------
+  # Planification : tous les jours à 7 h, heure de Paris (après la sauvegarde de la nuit)
+  # ---------------------------------------------------------------------------
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Permet a la planification de lancer la tache dbt, et rien d'autre
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: lancer-dbt
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Ref DbtTask
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt DbtExecutionRole.Arn
+
+  DailySchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: greencoop-dbt-quotidien
+      Description: Lance dbt build tous les jours
+      State: !Ref ScheduleState
+      ScheduleExpression: cron(0 7 * * ? *)
+      ScheduleExpressionTimezone: Europe/Paris
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+        EcsParameters:
+          TaskDefinitionArn: !Ref DbtTask
+          LaunchType: FARGATE
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              Subnets: !Ref SubnetIds
+              SecurityGroups: [!ImportValue greencoop-dbt-sg]
+              # Sert à télécharger l'image et à lire les mots de passe, sans aucun accès entrant.
+              # Une passerelle NAT éviterait cette adresse, mais coûterait environ 34 $ par mois.
+              AssignPublicIp: ENABLED
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri

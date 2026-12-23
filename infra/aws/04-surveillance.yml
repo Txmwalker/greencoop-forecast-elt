@@ -1,0 +1,269 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Forecast 2.0 - alertes par e-mail, tableau de bord et sauvegardes longues
+
+Parameters:
+  Email:
+    # Donnée au lancement, jamais écrite dans le projet
+    Type: String
+    NoEcho: true
+  BackupRetentionDays:
+    Type: Number
+    Default: 14
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Alertes : un e-mail pour chaque problème. L'abonnement est à confirmer par e-mail.
+  # ---------------------------------------------------------------------------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: greencoop-alertes
+      DisplayName: GreenAndCoop
+      Subscription:
+        - {Protocol: email, Endpoint: !Ref Email}
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: [cloudwatch.amazonaws.com, events.amazonaws.com]}
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+
+  # ---------------------------------------------------------------------------
+  # Base de données
+  # ---------------------------------------------------------------------------
+  DatabaseDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-base-indisponible
+      AlarmDescription: La base n'envoie plus de mesures depuis 15 minutes
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{Name: DBInstanceIdentifier, Value: greencoop-db}]
+      Statistic: SampleCount
+      Period: 300
+      EvaluationPeriods: 3
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  DatabaseCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-base-processeur
+      AlarmDescription: Processeur de la base au-dessus de 80 % pendant 15 minutes
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{Name: DBInstanceIdentifier, Value: greencoop-db}]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 80
+      AlarmActions: [!Ref AlertTopic]
+
+  DatabaseStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-base-disque
+      AlarmDescription: Moins de 4 Go libres sur les 20 Go de la base
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions: [{Name: DBInstanceIdentifier, Value: greencoop-db}]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: LessThanThreshold
+      Threshold: 4294967296
+      AlarmActions: [!Ref AlertTopic]
+
+  # ---------------------------------------------------------------------------
+  # dbt : échec d'une tâche (test bloquant compris), ou aucune réussite depuis 26 h
+  # ---------------------------------------------------------------------------
+  TaskFailedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: greencoop-tache-en-echec
+      Description: Previent quand une tache ECS du projet echoue ou ne demarre pas
+      EventPattern:
+        source: [aws.ecs]
+        detail-type: [ECS Task State Change]
+        detail:
+          clusterArn: [!Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/greencoop"]
+          lastStatus: [STOPPED]
+          $or:
+            - containers: {exitCode: [{anything-but: 0}]}
+            - stopCode: [TaskFailedToStart]
+      Targets:
+        - Id: email
+          Arn: !Ref AlertTopic
+          InputTransformer:
+            InputPathsMap:
+              tache: $.detail.group
+              raison: $.detail.stoppedReason
+              heure: $.time
+            InputTemplate: >-
+              "Forecast 2.0 : la tache <tache> a echoue (<heure>). Raison : <raison>.
+              Les logs sont dans CloudWatch, groupe /greencoop/dbt. Les tables finales n'ont pas ete modifiees par les donnees refusees."
+
+  DbtSuccessMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /greencoop/dbt
+      FilterName: dbt-build-reussi
+      FilterPattern: '"Done. PASS" "ERROR=0"'
+      MetricTransformations:
+        - {MetricNamespace: Greencoop/dbt, MetricName: BuildReussi, MetricValue: "1", Unit: Count}
+
+  DbtStaleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-donnees-pas-a-jour
+      AlarmDescription: Aucun dbt build reussi depuis 26 heures
+      Namespace: Greencoop/dbt
+      MetricName: BuildReussi
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 26
+      DatapointsToAlarm: 26
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ---------------------------------------------------------------------------
+  # Airbyte. La machine est souvent éteinte : l'absence de mesure n'est pas une alerte.
+  # ---------------------------------------------------------------------------
+  AirbyteStatusAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-airbyte-en-panne
+      AlarmDescription: La machine d'Airbyte ne repond plus aux controles d'AWS
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{Name: InstanceId, Value: !ImportValue greencoop-airbyte-instance}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  AirbyteMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-airbyte-memoire
+      AlarmDescription: Memoire de la machine d'Airbyte au-dessus de 92 % pendant 15 minutes
+      Namespace: Greencoop/Airbyte
+      MetricName: mem_used_percent
+      Dimensions: [{Name: InstanceId, Value: !ImportValue greencoop-airbyte-instance}]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 92
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  # ---------------------------------------------------------------------------
+  # Sauvegardes longues : l'offre gratuite limite celles de RDS à 1 jour, AWS Backup complète.
+  # ---------------------------------------------------------------------------
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Properties:
+      BackupVaultName: greencoop
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Permet a AWS Backup de sauvegarder et de restaurer la base
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: backup.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: greencoop-quotidien
+        BackupPlanRule:
+          - RuleName: tous-les-jours
+            TargetBackupVault: !Ref BackupVault
+            # 9 h à Paris en hiver : après dbt (7 h) et loin de la sauvegarde de RDS (3 h)
+            ScheduleExpression: cron(0 8 * * ? *)
+            StartWindowMinutes: 60
+            CompletionWindowMinutes: 180
+            Lifecycle: {DeleteAfterDays: !Ref BackupRetentionDays}
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: base-greencoop
+        IamRoleArn: !GetAtt BackupRole.Arn
+        Resources:
+          - !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:greencoop-db
+
+  BackupFailedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: greencoop-sauvegarde-en-echec
+      Description: Previent quand une sauvegarde echoue
+      EventPattern:
+        source: [aws.backup]
+        detail-type: [Backup Job State Change]
+        detail: {state: [FAILED, ABORTED, EXPIRED]}
+      Targets:
+        - Id: email
+          Arn: !Ref AlertTopic
+          InputTransformer:
+            InputPathsMap: {etat: $.detail.state, heure: $.time}
+            InputTemplate: '"Forecast 2.0 : la sauvegarde de la base a echoue (<etat>, <heure>). Voir AWS Backup."'
+
+  # ---------------------------------------------------------------------------
+  # Tableau de bord
+  # ---------------------------------------------------------------------------
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: greencoop
+      DashboardBody: !Sub
+        - |
+          {"widgets": [
+            {"type": "alarm", "x": 0, "y": 0, "width": 24, "height": 3, "properties": {"title": "Alarmes", "alarms": [
+              "${DatabaseDownAlarm.Arn}", "${DatabaseCpuAlarm.Arn}", "${DatabaseStorageAlarm.Arn}",
+              "${DbtStaleAlarm.Arn}", "${AirbyteStatusAlarm.Arn}", "${AirbyteMemoryAlarm.Arn}"]}},
+            {"type": "metric", "x": 0, "y": 3, "width": 8, "height": 6, "properties": {"title": "Base : processeur (%)", "region": "${AWS::Region}",
+              "metrics": [["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "greencoop-db", {"label": "Processeur"}]], "period": 300, "yAxis": {"left": {"min": 0, "max": 100}}}},
+            {"type": "metric", "x": 8, "y": 3, "width": 8, "height": 6, "properties": {"title": "Base : connexions ouvertes", "region": "${AWS::Region}",
+              "metrics": [["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "greencoop-db", {"label": "Connexions"}]], "period": 300, "yAxis": {"left": {"min": 0}}}},
+            {"type": "metric", "x": 16, "y": 3, "width": 8, "height": 6, "properties": {"title": "Base : temps de lecture et d'ecriture (s)", "region": "${AWS::Region}",
+              "metrics": [["AWS/RDS", "ReadLatency", "DBInstanceIdentifier", "greencoop-db", {"label": "Lecture"}], [".", "WriteLatency", ".", ".", {"label": "Ecriture"}]], "period": 300, "yAxis": {"left": {"min": 0}}}},
+            {"type": "metric", "x": 0, "y": 9, "width": 8, "height": 6, "properties": {"title": "Base : disque libre (octets)", "region": "${AWS::Region}",
+              "metrics": [["AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "greencoop-db", {"label": "Disque libre"}]], "period": 300, "yAxis": {"left": {"min": 0}}}},
+            {"type": "metric", "x": 8, "y": 9, "width": 8, "height": 6, "properties": {"title": "Airbyte : memoire et processeur (%)", "region": "${AWS::Region}",
+              "metrics": [["Greencoop/Airbyte", "mem_used_percent", "InstanceId", "${Instance}", {"label": "Memoire"}], ["AWS/EC2", "CPUUtilization", "InstanceId", "${Instance}", {"label": "Processeur"}]], "period": 300, "yAxis": {"left": {"min": 0, "max": 100}}}},
+            {"type": "metric", "x": 16, "y": 9, "width": 8, "height": 6, "properties": {"title": "dbt : reussites sur la periode affichee", "region": "${AWS::Region}", "view": "singleValue", "setPeriodToTimeRange": true,
+              "metrics": [["Greencoop/dbt", "BuildReussi", {"label": "Reussites", "stat": "Sum"}]]}},
+            {"type": "log", "x": 0, "y": 15, "width": 24, "height": 6, "properties": {"title": "dbt : derniers resultats et problemes", "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '/greencoop/dbt' | fields @timestamp, @message | filter @message like /Done\\.|WARN |ERROR |FAIL / | sort @timestamp desc | limit 20"}}
+          ]}
+        - Instance: !ImportValue greencoop-airbyte-instance

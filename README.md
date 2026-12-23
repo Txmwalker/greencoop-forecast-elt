@@ -24,6 +24,9 @@ les transforme et les teste avec dbt, pour les modèles de prévision de demande
 │   └── macros/                      conversions d'unités, noms des schémas
 ├── docs/modele_donnees.md           couches, schéma en étoile, exemples de requêtes
 ├── docs/qualite_donnees.md          tests, anomalies corrigées, taux d'erreur, documentation dbt
+├── docs/deploiement_aws.md          déploiement sur AWS : architecture, budget, tests, surveillance, suppression
+├── docker/dbt/Dockerfile            image dbt, la même en local et sur AWS
+├── infra/aws/                       infrastructure AWS (CloudFormation) et scripts pour la déployer et l'utiliser
 ├── scripts/dbt.ps1                  lance dbt avec les variables de .env
 ├── scripts/split_wunderground_excel.py  Excel Weather Underground → un CSV par feuille (sans perte)
 ├── scripts/fix-docker-sockets.ps1   dépannage Docker Desktop (voir plus bas)
@@ -92,6 +95,12 @@ périodes attendues (`vars` de `dbt/dbt_project.yml`) si de nouveaux fichiers on
 .\scripts\dbt.ps1 build
 ```
 
+La même chose dans le conteneur déployé sur AWS :
+
+```powershell
+docker compose run --rm --build dbt
+```
+
 Générer et afficher la documentation dbt (modèles, colonnes, tests, graphe de lineage), puis ouvrir
 <http://localhost:8082> :
 
@@ -115,6 +124,16 @@ feuille :
 
 Puis déposer `sources/weather_underground/par_feuille/` dans `weather_underground/` du bucket, et
 lancer les synchronisations dans Airbyte.
+
+## Sur AWS
+
+La même plateforme tourne sur AWS : base **RDS**, Airbyte sur **EC2**, dbt lancé tous les jours à 7 h par
+**ECS**, logs et alertes dans **CloudWatch**, mots de passe dans **Secrets Manager**. Installation,
+utilisation, coûts et suppression : [docs/deploiement_aws.md](docs/deploiement_aws.md).
+
+```powershell
+.\infra\aws\deploy.ps1 verifier
+```
 
 ## Connexion à la base
 

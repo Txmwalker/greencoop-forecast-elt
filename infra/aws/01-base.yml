@@ -1,0 +1,191 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# Les textes envoyés à AWS (Description...) sont sans accents : CloudFormation les remplace par « ? ».
+Description: Forecast 2.0 - PostgreSQL sur RDS, pare-feu, mots de passe et sauvegardes
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+  BackupRetentionDays:
+    # Le Free plan refuse 7 jours (« exceeds the maximum available to free tier customers »).
+    # À augmenter en production.
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 35
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Pare-feu : la base n'accepte que deux clients, Airbyte et dbt.
+  # Ces deux groupes n'ont aucune règle entrante : personne ne peut les joindre depuis Internet.
+  # ---------------------------------------------------------------------------
+  AirbyteSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: greencoop-airbyte
+      GroupDescription: Machine Airbyte - aucun acces entrant
+      VpcId: !Ref VpcId
+
+  DbtSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: greencoop-dbt
+      GroupDescription: Taches dbt sur ECS - aucun acces entrant
+      VpcId: !Ref VpcId
+
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: greencoop-rds
+      GroupDescription: Base PostgreSQL - accessible par Airbyte et dbt uniquement
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: Airbyte
+          IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref AirbyteSecurityGroup
+        - Description: dbt
+          IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref DbtSecurityGroup
+      SecurityGroupEgress:
+        # La base n'a aucune connexion à ouvrir vers l'extérieur
+        - Description: Aucune sortie
+          IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+
+  # ---------------------------------------------------------------------------
+  # Mots de passe : générés par AWS et rangés dans Secrets Manager, jamais écrits ici.
+  # Celui de l'administrateur est créé et renouvelé par RDS lui-même (ManageMasterUserPassword).
+  # ---------------------------------------------------------------------------
+  AirbyteSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: greencoop/airbyte_loader
+      Description: Compte utilise par Airbyte pour charger le schema raw
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "airbyte_loader"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  DbtSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: greencoop/dbt_transformer
+      Description: Compte utilise par dbt pour transformer les tables
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "dbt_transformer"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  ReaderSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: greencoop/ds_reader
+      Description: Compte en lecture seule des Data Scientists
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "ds_reader"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  # ---------------------------------------------------------------------------
+  # Base de données
+  # ---------------------------------------------------------------------------
+  DatabaseSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: greencoop
+      DBSubnetGroupDescription: Zones possibles pour la base Forecast 2.0
+      SubnetIds: !Ref SubnetIds
+
+  DatabaseParameters:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Family: postgres17
+      Description: Forecast 2.0 - chiffrement obligatoire et suivi des requetes lentes
+      Parameters:
+        rds.force_ssl: "1"
+        log_connections: "1"
+        # Requêtes de plus d'une seconde. Ne pas activer log_statement : il écrirait dans les
+        # logs les mots de passe définis à la création des rôles.
+        log_min_duration_statement: "1000"
+
+  DatabaseLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/rds/instance/greencoop-db/postgresql
+      RetentionInDays: 30
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DependsOn: DatabaseLogGroup
+    # Si la pile est supprimée, AWS garde une dernière sauvegarde de la base
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: greencoop-db
+      DBName: greencoop_weather
+      Engine: postgres
+      EngineVersion: "17"
+      DBInstanceClass: db.t4g.micro
+      # Une seule zone : une copie de secours (MultiAZ) doublerait le coût
+      MultiAZ: false
+      # 20 Go est le minimum. Pas d'agrandissement automatique, pour garder un coût fixe.
+      StorageType: gp3
+      AllocatedStorage: "20"
+      StorageEncrypted: true
+      MasterUsername: greencoop_admin
+      ManageMasterUserPassword: true
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DatabaseSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DatabaseSecurityGroup
+      DBParameterGroupName: !Ref DatabaseParameters
+      # Sauvegarde chaque nuit, et retour possible à un instant précis (heures en UTC)
+      BackupRetentionPeriod: !Ref BackupRetentionDays
+      PreferredBackupWindow: 02:00-03:00
+      PreferredMaintenanceWindow: sun:03:30-sun:04:30
+      CopyTagsToSnapshot: true
+      AutoMinorVersionUpgrade: true
+      # Suivi : logs dans CloudWatch, analyse des requêtes sur 7 jours (sans coût)
+      EnableCloudwatchLogsExports:
+        - postgresql
+      EnablePerformanceInsights: true
+      PerformanceInsightsRetentionPeriod: 7
+
+# Valeurs réutilisées par les fichiers suivants (dbt, Airbyte, supervision)
+Outputs:
+  DatabaseEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+    Export:
+      Name: greencoop-db-endpoint
+  AdminSecretArn:
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+    Export:
+      Name: greencoop-admin-secret-arn
+  AirbyteSecretArn:
+    Value: !Ref AirbyteSecret
+    Export:
+      Name: greencoop-airbyte-secret-arn
+  DbtSecretArn:
+    Value: !Ref DbtSecret
+    Export:
+      Name: greencoop-dbt-secret-arn
+  ReaderSecretArn:
+    Value: !Ref ReaderSecret
+    Export:
+      Name: greencoop-reader-secret-arn
+  AirbyteSecurityGroupId:
+    Value: !Ref AirbyteSecurityGroup
+    Export:
+      Name: greencoop-airbyte-sg
+  DbtSecurityGroupId:
+    Value: !Ref DbtSecurityGroup
+    Export:
+      Name: greencoop-dbt-sg

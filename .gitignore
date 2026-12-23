@@ -4,8 +4,9 @@
 *accessKeys*.csv
 *credentials*.csv
 
-# Documents personnels
+# Documents personnels (les captures AWS peuvent montrer le numéro de compte)
 docs/journal_de_bord.md
+docs/captures/
 
 # dbt
 dbt/target/

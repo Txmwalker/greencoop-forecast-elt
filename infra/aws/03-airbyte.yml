@@ -1,0 +1,159 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Forecast 2.0 - machine EC2 pour Airbyte, sans aucun acces entrant
+
+Parameters:
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+  ImageId:
+    # Choisie une seule fois, à la création : en changer recréerait la machine, donc effacerait Airbyte
+    Type: AWS::EC2::Image::Id
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Droits de la machine : accès à distance par Session Manager, envoi des logs et des mesures
+  # ---------------------------------------------------------------------------
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Machine d'Airbyte - acces par Session Manager et envoi des logs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  InstallLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /greencoop/airbyte/installation, RetentionInDays: 30}
+
+  SyncLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /greencoop/airbyte/synchronisations, RetentionInDays: 30}
+
+  ApplicationLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /greencoop/airbyte/application, RetentionInDays: 30}
+
+  # ---------------------------------------------------------------------------
+  # Machine : 2 processeurs et 8 Go, le minimum demandé par Airbyte
+  # ---------------------------------------------------------------------------
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: m7i-flex.large
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref SubnetId
+          # Pour les sorties seulement (téléchargements, S3) : le pare-feu n'a aucune règle entrante
+          AssociatePublicIpAddress: true
+          GroupSet: [!ImportValue greencoop-airbyte-sg]
+      MetadataOptions:
+        # Les conteneurs d'Airbyte ne peuvent pas récupérer les droits de la machine
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 40, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Name, Value: greencoop-airbyte}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          exec >> /var/log/greencoop-install.log 2>&1
+          set -Eeuo pipefail
+          trap 'echo "INSTALLATION EN ECHEC (ligne $LINENO)"' ERR
+          # /tmp est en memoire vive sur Amazon Linux : l'archive d'images d'Airbyte (3,8 Go) la remplirait
+          export HOME=/root DO_NOT_TRACK=1 TMPDIR=/var/tmp
+
+          echo "1/4 Docker et agent CloudWatch"
+          dnf install -y -q docker amazon-cloudwatch-agent
+          systemctl enable --now docker
+
+          echo "2/4 Envoi des logs et des mesures vers CloudWatch"
+          pods='/var/lib/docker/volumes/*/_data/log/pods'
+          cat > /opt/aws/amazon-cloudwatch-agent/etc/greencoop.json <<JSON
+          {
+            "agent": {"metrics_collection_interval": 60, "run_as_user": "root"},
+            "metrics": {
+              "namespace": "Greencoop/Airbyte",
+              "append_dimensions": {"InstanceId": "\${!aws:InstanceId}"},
+              "metrics_collected": {"mem": {"measurement": ["mem_used_percent"]}}
+            },
+            "logs": {"logs_collected": {"files": {"collect_list": [
+              {"file_path": "/var/log/greencoop-install.log", "log_group_name": "${InstallLogs}", "log_stream_name": "installation"},
+              {"file_path": "$pods/airbyte-abctl_*-job-*/*/*.log", "log_group_name": "${SyncLogs}", "log_stream_name": "synchronisations", "publish_multi_logs": true},
+              {"file_path": "$pods/airbyte-abctl_airbyte-abctl-server-*/*/*.log", "log_group_name": "${ApplicationLogs}", "log_stream_name": "serveur", "publish_multi_logs": true},
+              {"file_path": "$pods/airbyte-abctl_airbyte-abctl-worker-*/*/*.log", "log_group_name": "${ApplicationLogs}", "log_stream_name": "worker", "publish_multi_logs": true},
+              {"file_path": "$pods/airbyte-abctl_airbyte-abctl-workload-launcher-*/*/*.log", "log_group_name": "${ApplicationLogs}", "log_stream_name": "lanceur", "publish_multi_logs": true}
+            ]}}}
+          }
+          JSON
+          /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+            -c file:/opt/aws/amazon-cloudwatch-agent/etc/greencoop.json
+
+          echo "3/4 Airbyte, meme version qu'en local"
+          cd /var/tmp
+          curl -fsSLO https://github.com/airbytehq/abctl/releases/download/v0.30.4/abctl-v0.30.4-linux-amd64.tar.gz
+          echo "bcd46d55d5e515fc2ccc92cd67d493825640c2977fb2d3dd81a5c965ef545534  abctl-v0.30.4-linux-amd64.tar.gz" | sha256sum -c
+          mkdir -p abctl && tar -xzf abctl-v0.30.4-linux-amd64.tar.gz -C abctl
+          install -m 755 "$(find abctl -type f -name abctl)" /usr/local/bin/abctl
+          abctl local install --chart-version 2.6.0 --low-resource-mode --no-browser
+
+          rm -rf /var/tmp/images-tar-* /var/tmp/abctl*
+
+          echo "4/4 Redemarrage automatique avec la machine"
+          docker update --restart unless-stopped airbyte-abctl-control-plane
+          echo "INSTALLATION TERMINEE"
+
+  # ---------------------------------------------------------------------------
+  # Sécurité pour le budget : la machine est éteinte tous les soirs à 23 h, si on l'a oubliée
+  # ---------------------------------------------------------------------------
+  StopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Permet d'eteindre la machine d'Airbyte, et rien d'autre
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: eteindre-airbyte
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:StopInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+
+  NightlyStop:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: greencoop-airbyte-extinction
+      Description: Eteint la machine d'Airbyte tous les soirs
+      ScheduleExpression: cron(0 23 * * ? *)
+      ScheduleExpressionTimezone: Europe/Paris
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt StopRole.Arn
+        Input: !Sub '{"InstanceIds": ["${Instance}"]}'
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+    Export: {Name: greencoop-airbyte-instance}

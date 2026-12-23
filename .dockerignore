@@ -1,0 +1,9 @@
+# Seuls ces fichiers peuvent entrer dans l'image : tout le reste est exclu, en particulier .env.
+*
+!requirements.txt
+!dbt/
+!docker/postgres/init/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
