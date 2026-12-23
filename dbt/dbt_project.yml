@@ -13,6 +13,19 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
+# Ce qu'on ATTEND des sources, défini ici et non déduit des données reçues : sinon, des données
+# absentes ne manqueraient à personne. À mettre à jour à chaque nouvelle livraison de fichiers.
+vars:
+  # Période couverte par chaque source, en heure locale des stations.
+  infoclimat_debut: "2024-10-05 02:00:00"            # 05/10 à 00:00 UTC
+  infoclimat_fin: "2024-10-07 14:00:00"              # 07/10 à 12:00 UTC
+  weather_underground_debut: "2024-10-01 00:00:00"
+  weather_underground_fin: "2024-10-07 14:59:00"
+  # Stations attendues dans le fichier InfoClimat (celles de Weather Underground sont dans le seed).
+  infoclimat_stations: ["00052", "000R5", "07015", "STATIC0010"]
+  # Part maximale de relevés sans direction du vent, parmi les relevés avec du vent (en %).
+  seuil_direction_vent_manquante_pct: 2
+
 # Une couche = un schéma PostgreSQL (voir macros/generate_schema_name.sql).
 models:
   greencoop_forecast:

@@ -1,8 +1,8 @@
 # Qualité des données – Forecast 2.0
 
 Comment la qualité des données est contrôlée automatiquement par dbt, ce que les tests ont révélé, et
-ce qui a été corrigé. État au 18/12/2026 : `dbt build` → **104 réussites, 1 avertissement connu,
-0 erreur** (1 seed, 10 modèles, 94 tests).
+ce qui a été corrigé. État au 22/12/2026 : `dbt build` → **113 réussites, 1 avertissement connu,
+0 erreur** (1 seed, 11 modèles, 102 tests).
 
 ## 1. Stratégie de test
 
@@ -12,26 +12,27 @@ météo (plage, cohérence interne, saut temporel, cohérence spatiale, complét
 
 | Niveau | Ce qui est contrôlé | Où |
 |---|---|---|
-| Sources | l'API InfoClimat n'a renvoyé aucune erreur, statut `OK`, stations présentes ; identifiants Airbyte uniques | `raw` |
-| Staging | clés uniques, chaque relevé rattaché à une station connue, aucune valeur perdue à la conversion | une couche par source |
-| Intermediate | **règles métier** sur les deux sources réunies : plages, cohérence entre mesures | avant la construction des marts |
-| Marts | clés, relations faits → dimensions, valeurs critiques, sauts entre relevés, cohérence spatiale, complétude | tables finales |
+| Sources | **aucune source vide** ; l'API InfoClimat n'a renvoyé aucune erreur, statut `OK`, stations présentes ; identifiants Airbyte uniques | `raw` |
+| Staging | relevés présents, stations InfoClimat attendues présentes, clés uniques, chaque relevé rattaché à une station connue, aucune valeur perdue à la conversion | une couche par source |
+| Intermediate | **tous les contrôles métier** : plages, cohérence, valeurs critiques, sauts, cohérence spatiale, **complétude**, période attendue, part de directions du vent manquantes | **avant** la construction des marts |
+| Marts | structure seulement : clés, relations, valeurs autorisées (déjà garanties par les contraintes) | tables finales |
 | PostgreSQL | clés primaires, unicité, clés étrangères, NOT NULL, CHECK (voir [modele_donnees.md](modele_donnees.md)) | appliqué même sans dbt |
 
-### Catalogue des 94 tests
+### Catalogue des 102 tests
 
 | Catégorie | Nombre | Exemples |
 |---|---|---|
-| Unicité | 17 | une station par identifiant, un relevé par station et par instant, un jour par station dans la table de qualité |
+| Non-vacuité | 4 | chaque source et chaque table de relevés contient au moins une ligne |
+| Unicité | 18 | une station par identifiant, un relevé par station et par instant, un jour par station dans la table de qualité |
 | Non-nullité | 36 | clés, horodatages, **valeurs critiques** (température, humidité, pression, vent) |
 | Relations | 7 | relevé → station à chaque couche, faits → dimensions, qualité → dimensions |
 | Valeurs autorisées | 5 | statut API `OK`, type de station, source |
 | Métier : plages de valeurs | 16 | humidité 0-100 %, température -40 à 50 °C, pression 900-1 100 hPa… |
 | Métier : saut entre relevés | 3 | température > 6 °C, humidité > 35 %, pression > 3 hPa en moins d'une heure (avertissement) |
 | Métier : règles | 8 | point de rosée ≤ température, rafales ≥ vent moyen, pas de direction par vent calme, direction connue si le vent souffle, complétude journalière |
-| Métier : tests SQL dédiés | 2 | aucune valeur perdue à la conversion, cohérence spatiale des températures |
+| Métier : tests SQL dédiés | 5 | aucune valeur perdue à la conversion, cohérence spatiale, période attendue, stations attendues, part de directions manquantes |
 
-Par couche : 12 sur les sources, 4 sur le seed, 17 en staging, 28 en intermediate, 33 dans les marts.
+Par couche : 14 sur les sources, 4 sur le seed, 20 en staging, 42 en intermediate, 22 dans les marts.
 
 ### Tests métier écrits pour le projet
 
@@ -40,16 +41,39 @@ Par couche : 12 sur les sources, 4 sur le seed, 17 en staging, 28 en intermediat
 | `variation_max_entre_releves` (générique, réutilisable) | `dbt/tests/generic/variation_max_entre_releves.sql` | un **saut brutal** entre deux relevés consécutifs d'une station : capteur défaillant, valeur mal saisie |
 | `assert_coherence_spatiale_temperature` | `dbt/tests/assert_coherence_spatiale_temperature.sql` | deux stations à moins de 50 km dont les températures horaires diffèrent de plus de 2 °C en moyenne : unité non convertie, station mal rattachée, capteur biaisé |
 | `assert_wu_conversion_sans_perte` | `dbt/tests/assert_wu_conversion_sans_perte.sql` | une valeur brute Weather Underground devenue vide après conversion |
-| `completude_aucun_jour_sans_releve` / `…_au_moins_90_pct_par_jour` | `models/marts/quality/_quality__models.yml` | une journée manquante (erreur) ou incomplète (avertissement) |
+| `completude_aucun_jour_sans_releve` / `…_au_moins_90_pct_par_jour` | `models/intermediate/_intermediate__models.yml` | une journée attendue manquante (erreur) ou incomplète (avertissement) |
+| `table_non_vide` (générique, réutilisable) | `dbt/tests/generic/table_non_vide.sql` | une table sans aucune ligne, que les autres tests laissent passer |
+| `assert_direction_vent_manquante_sous_seuil` | `dbt/tests/assert_direction_vent_manquante_sous_seuil.sql` | plus de 2 % de directions manquantes parmi les relevés avec du vent |
+| `assert_releves_dans_periode_attendue` | `dbt/tests/assert_releves_dans_periode_attendue.sql` | un relevé daté hors de la période attendue |
+| `assert_stations_infoclimat_presentes` | `dbt/tests/assert_stations_infoclimat_presentes.sql` | une station InfoClimat absente du fichier |
+
+### Ce qu'on attend, défini à part des données reçues
+
+Une donnée absente ne peut pas être détectée à partir des seules données reçues : si la première
+journée manque, le « premier jour reçu » devient simplement le suivant. Les attentes sont donc des
+**variables** dans `dbt/dbt_project.yml` : période de chaque source, stations InfoClimat, seuil de
+directions manquantes. La complétude et le calendrier `dim_date` partent de ces variables.
+
+Période attendue d'InfoClimat : du 05/10 au 07/10/2024, c'est-à-dire ce que contient le fichier
+livré, alors que son nom annonce du 01 au 07/10. À corriger si un fichier complet est fourni.
+
+### Les contrôles bloquants passent avant les tables finales
+
+Les quatre tables des marts sont placées après le modèle `int_station_daily_completeness` et les
+tests de la couche intermediate. Si un contrôle bloquant échoue, dbt n'en reconstruit **aucune** :
+elles gardent leurs dernières données valides, avec leurs clés étrangères. Cette protection
+suppose de lancer `dbt build`, et non `dbt run`, qui ne lance pas les tests.
 
 ### Gravité des tests
 
-- **Erreur** (89 tests) : le build échoue et les modèles qui dépendent du test ne sont pas reconstruits.
+- **Erreur** (97 tests) : le build échoue et les modèles qui dépendent du test ne sont pas reconstruits.
   Les marts ne reçoivent jamais de données qui violent une règle bloquante.
 - **Avertissement** (5 tests) : anomalie à examiner sans bloquer, pour des règles où une valeur
   extrême peut être réelle (sauts brusques lors d'un orage, journée partielle).
-- **Seuil** : la règle « direction connue si le vent souffle » avertit dès le premier cas et
-  **devient bloquante au-delà de 99 relevés** (2 % des données).
+- **Seuil en proportion** : la règle « direction connue si le vent souffle » avertit dès le premier
+  cas, et un second test **bloque au-delà de 2 %** des relevés avec du vent (1,66 % aujourd'hui).
+  C'est un ratio, valable quel que soit le volume. Il porte sur l'ensemble : par station, La
+  Madeleine (4,1 %) et Hazebrouck (3,5 %) sont au-dessus, ce que montre la section 4.
 - Les lignes en défaut des tests d'avertissement sont **conservées** dans le schéma
   `dbt_test__audit` (`store_failures`), pour l'analyse.
 
@@ -60,13 +84,23 @@ en restaurant les données à l'identique.
 
 | Anomalie injectée | Résultat |
 |---|---|
-| Humidité à 150 % | test de plage en **échec**, marts non reconstruits ; sans les tests, contrainte CHECK refusée par PostgreSQL |
-| Journée du 04/10 supprimée à Ichtegem | test de complétude en **échec** : « 0 relevé sur 288 attendus » |
+| Humidité à 150 % | test de plage en **échec**, marts conservés ; sans les tests, contrainte CHECK refusée par PostgreSQL |
+| Journée du 04/10 supprimée à Ichtegem | test de complétude en **échec** : 0 relevé sur 288 attendus ; marts conservés (4 950 relevés) |
+| Première journée absente pour les deux stations Weather Underground | test de complétude en **échec** (2 stations) |
+| Les deux sources vides, ou Weather Underground seule | test de non-vacuité en **échec** |
+| Fichier InfoClimat présent, mais sans relevés | test de non-vacuité du staging en **échec** |
+| Une station InfoClimat absente du fichier | test des stations attendues en **échec** |
+| 2,24 % de directions manquantes (78 relevés) | test du ratio en **échec** ; l'ancien seuil de 99 relevés laissait passer |
+| Un relevé daté du 08/10 | test de la période attendue en **échec** |
 | Espace classique au lieu de l'espace insécable | valeur correctement convertie (13,44 °C) |
 | Unité inconnue (`°X`) | test « aucune perte à la conversion » en **échec** |
 | Pic : une température de 13 à 30 °C | test de saut en **avertissement** (2 sauts) ; les tests de plage ne le voient pas |
 | Biais : +5 °C sur toute la station de La Madeleine | test de cohérence spatiale en **échec** (4 paires) ; ni les plages ni les sauts ne le voient |
 | Fuseau horaire de la session modifié (UTC, New York, Tokyo) | clés des relevés identiques |
+
+Dans tous les cas bloquants de la couche intermediate et en amont, vérifiés le 22/12/2026 sur des
+copies temporaires de la base, les marts restent intacts : 4 950 relevés, 7 jours, 6 stations et
+4 clés étrangères.
 
 ## 3. Analyse des résultats et anomalies corrigées
 
@@ -79,6 +113,11 @@ en restaurant les données à l'identique.
 | 5 | Unité perdue avec une espace classique | revue du mentor | séparateur trop strict | **corrigé** + test anti-perte |
 | 6 | Trous dans les relevés d'Ichtegem (02 et 03/10, jusqu'à 27 min) | table de qualité | relevés absents à la source | **signalé** (complétude 99,5 %) ; sous le seuil d'alerte |
 | 7 | Dernier jour incomplet à Lille-Lesquin (14 relevés sur 15) | table de qualité | la station synoptique s'arrête une heure avant les autres | normal, **signalé** |
+| 8 | Tous les tests passent avec des sources vides | seconde revue du mentor | un test cherche des lignes fausses : sans ligne, il n'en trouve aucune | **corrigé** : tests de non-vacuité |
+| 9 | Première journée absente non détectée | seconde revue du mentor | période calculée à partir des données reçues, dans la table de qualité et dans `dim_date` | **corrigé** : périodes en variables dbt |
+| 10 | Table finale déjà remplacée (4 662 relevés) quand la complétude échoue | seconde revue du mentor | le test portait sur une table construite après les faits | **corrigé** : contrôles avant les marts |
+| 11 | Clés étrangères perdues après un contrôle bloquant (2 restantes sur 4) | vérification de la correction 10 | la dimension des stations était reconstruite alors que les faits étaient conservés | **corrigé** : les marts sont reconstruits ensemble ou pas du tout |
+| 12 | Seuil de 2 % écrit « 99 relevés » | seconde revue du mentor | faux dès que le volume change | **corrigé** : ratio calculé en SQL |
 
 ## 4. Taux d'erreur par station
 
@@ -101,7 +140,7 @@ aucune incohérence spatiale.
 
 - **Site de documentation dbt** : chaque source, modèle, colonne et test, avec le **graphe de
   lineage** (bouton en bas à droite du site).
-- **Couverture** : 100 % des colonnes des sources, du seed et des modèles sont décrites (220/220).
+- **Couverture** : 100 % des colonnes des sources, du seed et des modèles sont décrites (227/227).
   Les définitions communes (mesures, attributs de station, traçabilité) sont écrites une seule fois
   dans `models/_docs_mesures.md` et `models/_docs_communs.md`, puis réutilisées dans toutes les
   couches : on ne les met à jour qu'à un endroit.
@@ -127,5 +166,7 @@ Puis ouvrir <http://localhost:8082>.
    construction : **on ne l'ignore pas**, on corrige la donnée ou la règle, puis on relance.
 2. Chaque avertissement est examiné : `select * from dbt_test__audit.<nom_du_test>` montre les
    lignes concernées. Un avertissement accepté est documenté ici (section 3).
-3. Toute nouvelle règle ou colonne est décrite dans le yml du modèle, puis la documentation est
+3. À chaque nouvelle livraison de fichiers : mettre à jour les périodes attendues dans
+   `dbt/dbt_project.yml`. Un oubli est signalé par le test de la période attendue.
+4. Toute nouvelle règle ou colonne est décrite dans le yml du modèle, puis la documentation est
    régénérée (`docs generate`).

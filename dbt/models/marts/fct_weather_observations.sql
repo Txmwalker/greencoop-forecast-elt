@@ -13,6 +13,10 @@
 --   - date_key (ci-dessous)                       → sert la jointure avec dim_date et les
 --     filtres et agrégations par jour, toutes stations confondues.
 -- Pas d'autre index : chaque index ralentit la construction et occupe de la place.
+--
+-- La ligne suivante place ce modèle après les contrôles bloquants de la couche intermediate : si
+-- l'un d'eux échoue, la table n'est pas reconstruite et garde ses dernières données valides.
+-- depends_on: {{ ref('int_station_daily_completeness') }}
 
 {{
     config(

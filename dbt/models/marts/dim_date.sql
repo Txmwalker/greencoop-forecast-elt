@@ -1,13 +1,17 @@
--- Dimension calendrier : un jour par ligne, du premier au dernier jour (heure locale) couvert
--- par les relevés. Les noms de jours et de mois sont en français, sans dépendre de la langue
--- configurée sur le serveur.
+-- Dimension calendrier : un jour par ligne, du premier au dernier jour (heure locale) de la
+-- période attendue des sources (variables dbt), même si un jour n'a aucun relevé. Les noms de
+-- jours et de mois sont en français, sans dépendre de la langue configurée sur le serveur.
+--
+-- La ligne suivante place ce modèle après les contrôles bloquants de la couche intermediate : si
+-- l'un d'eux échoue, dbt ne reconstruit aucune table des marts.
+-- depends_on: {{ ref('int_station_daily_completeness') }}
 
 with bounds as (
 
     select
-        min(observed_at_local)::date as first_day,
-        max(observed_at_local)::date as last_day
-    from {{ ref('int_weather_observations_unioned') }}
+        min(period_start)::date as first_day,
+        max(period_end)::date   as last_day
+    from ({{ periodes_attendues() }}) as periodes
 
 ),
 

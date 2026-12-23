@@ -3,7 +3,8 @@ models:
     description: >
       Qualité des relevés par station et par jour local : relevés attendus et reçus, taux de
       complétude, intervalles irréguliers, valeurs manquantes. Une ligne existe pour chaque jour de
-      la période couverte par la source de la station, même sans aucun relevé.
+      la période attendue de la source de la station, même sans aucun relevé. Les contrôles de
+      complétude portent sur int_station_daily_completeness, avant la construction des marts.
     config:
       contract:
         enforced: true
@@ -14,18 +15,6 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: ["station_key", "date_key"]
-      # Complétude temporelle : un jour entier sans relevé est une erreur bloquante.
-      - dbt_utils.expression_is_true:
-          name: completude_aucun_jour_sans_releve
-          arguments:
-            expression: "nb_observations > 0"
-      # Un jour incomplet (moins de 90 % des relevés attendus) est signalé sans bloquer.
-      - dbt_utils.expression_is_true:
-          name: completude_au_moins_90_pct_par_jour
-          arguments:
-            expression: "completeness_pct >= 90"
-          config:
-            severity: warn
     columns:
       - name: station_key
         description: Clé vers dim_weather_stations.
@@ -73,7 +62,7 @@ models:
       - name: nb_expected
         description: >
           Nombre de relevés attendus ce jour-là : créneaux de la station dans la partie du jour
-          couverte par sa source (les premier et dernier jours sont partiels).
+          couverte par la période attendue de sa source (premier et dernier jours partiels).
         data_type: integer
         constraints:
           - type: check

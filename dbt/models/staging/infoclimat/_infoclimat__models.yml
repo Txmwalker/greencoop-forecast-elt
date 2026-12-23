@@ -40,6 +40,8 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: ["station_id", "observed_at"]
+      - table_non_vide:
+          name: stg_infoclimat_observations_non_vide
     columns:
       - name: station_id
         description: Identifiant InfoClimat de la station.

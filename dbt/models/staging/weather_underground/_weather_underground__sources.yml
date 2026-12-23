@@ -12,6 +12,10 @@ sources:
           Une ligne par relevé (toutes les 5 minutes). Toutes les colonnes sont du texte, avec
           unité anglo-saxonne séparée par une espace insécable (ex. « 56.8 °F »). Remplacée à
           chaque synchro (Full refresh | Overwrite).
+        data_tests:
+          # Une table vide ferait passer tous les autres tests, faute de ligne à contrôler.
+          - table_non_vide:
+              name: source_weather_underground_non_vide
         columns:
           - name: _ab_source_file_url
             description: >

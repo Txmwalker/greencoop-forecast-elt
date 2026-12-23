@@ -8,11 +8,11 @@
       - variation_max_entre_releves:
           arguments:
             max_variation: 6
-            partition_by: station_key     (par défaut)
+            partition_by: station_id      (par défaut)
             order_by: observed_at         (par défaut)
             max_gap_minutes: 60           (par défaut)
 #}
-{% test variation_max_entre_releves(model, column_name, max_variation, partition_by='station_key', order_by='observed_at', max_gap_minutes=60) %}
+{% test variation_max_entre_releves(model, column_name, max_variation, partition_by='station_id', order_by='observed_at', max_gap_minutes=60) %}
 
 with series as (
 

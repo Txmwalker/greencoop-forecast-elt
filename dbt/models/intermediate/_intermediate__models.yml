@@ -56,9 +56,9 @@ models:
       - name: metadata_url
         description: '{{ doc("metadata_url") }}'
 
-  # Contrôles de cohérence métier : ils portent sur les deux sources à la fois, juste avant la
-  # construction de la table de faits. Une valeur hors plage fait échouer le build, et les marts
-  # ne sont pas reconstruits avec des données incohérentes.
+  # Contrôles métier : ils portent sur les deux sources à la fois et s'exécutent AVANT la
+  # construction des marts. Si un contrôle bloquant échoue, dbt ne reconstruit aucune table des
+  # marts : elles gardent leurs dernières données valides.
   # Plages : valeurs physiquement impossibles ou invraisemblables dans les Hauts-de-France.
   - name: int_weather_observations_unioned
     description: >
@@ -82,6 +82,16 @@ models:
           name: coherence_pas_de_direction_par_vent_calme
           arguments:
             expression: "wind_speed_kmh > 0 or wind_direction_deg is null"
+      # Quand le vent souffle, sa direction doit être connue. Ce test signale chaque relevé en
+      # défaut, conservé dans dbt_test__audit pour analyse. Le blocage au-delà de 2 % est fait
+      # par tests/assert_direction_vent_manquante_sous_seuil.sql.
+      - dbt_utils.expression_is_true:
+          name: metier_direction_vent_connue_si_vent
+          arguments:
+            expression: "wind_direction_deg is not null or wind_speed_kmh = 0"
+          config:
+            severity: warn
+            store_failures: true
     columns:
       - name: source
         description: '{{ doc("source") }}'
@@ -114,6 +124,16 @@ models:
       - name: temperature_c
         description: '{{ doc("temperature_c") }}'
         data_tests:
+          # Valeur critique pour la prévision : obligatoire.
+          - not_null
+          # Saut de plus de 6 °C entre deux relevés espacés d'une heure au plus : suspect.
+          - variation_max_entre_releves:
+              name: metier_saut_temperature
+              arguments:
+                max_variation: 6
+              config:
+                severity: warn
+                store_failures: true
           - dbt_utils.accepted_range:
               arguments: {min_value: -40, max_value: 50}
       - name: dew_point_c
@@ -124,16 +144,33 @@ models:
       - name: humidity_pct
         description: '{{ doc("humidity_pct") }}'
         data_tests:
+          - not_null
+          - variation_max_entre_releves:
+              name: metier_saut_humidite
+              arguments:
+                max_variation: 35
+              config:
+                severity: warn
+                store_failures: true
           - dbt_utils.accepted_range:
               arguments: {min_value: 0, max_value: 100}
       - name: pressure_hpa
         description: '{{ doc("pressure_hpa") }}'
         data_tests:
+          - not_null
+          - variation_max_entre_releves:
+              name: metier_saut_pression
+              arguments:
+                max_variation: 3
+              config:
+                severity: warn
+                store_failures: true
           - dbt_utils.accepted_range:
               arguments: {min_value: 900, max_value: 1100}
       - name: wind_speed_kmh
         description: '{{ doc("wind_speed_kmh") }}'
         data_tests:
+          - not_null
           - dbt_utils.accepted_range:
               arguments: {min_value: 0, max_value: 200}
       - name: wind_gust_kmh
@@ -191,3 +228,43 @@ models:
         data_tests:
           - dbt_utils.accepted_range:
               arguments: {min_value: 0, max_value: 500}
+
+  # Complétude : placée ici, et non dans les marts, pour bloquer avant leur construction.
+  - name: int_station_daily_completeness
+    description: >
+      Relevés attendus et reçus par station et par jour local. Une ligne pour chaque jour de la
+      période attendue de la source (variables de dbt_project.yml, indépendantes des données
+      reçues), même sans aucun relevé.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ["source", "station_id", "date_day"]
+      # Un jour attendu sans aucun relevé est une erreur bloquante.
+      - dbt_utils.expression_is_true:
+          name: completude_aucun_jour_sans_releve
+          arguments:
+            expression: "nb_observations > 0"
+      # Un jour incomplet (moins de 90 % des relevés attendus) est signalé sans bloquer.
+      - dbt_utils.expression_is_true:
+          name: completude_au_moins_90_pct_par_jour
+          arguments:
+            expression: "completeness_pct >= 90"
+          config:
+            severity: warn
+    columns:
+      - name: source
+        description: '{{ doc("source") }}'
+      - name: station_id
+        description: '{{ doc("station_id") }}'
+      - name: date_day
+        description: Jour local attendu.
+      - name: expected_interval_minutes
+        description: '{{ doc("expected_interval_minutes") }}'
+      - name: nb_expected
+        description: >
+          Nombre de relevés attendus ce jour-là, selon l'intervalle de la station, dans la partie du
+          jour couverte par la période attendue.
+      - name: nb_observations
+        description: Nombre de relevés reçus (0 si aucun).
+      - name: completeness_pct
+        description: Taux de complétude (%) = relevés reçus / relevés attendus.

@@ -7,16 +7,16 @@
 
 with stations as (
 
-    select station_key, station_name, latitude, longitude
-    from {{ ref('dim_weather_stations') }}
+    select station_id, station_name, latitude, longitude
+    from {{ ref('int_weather_stations_unioned') }}
 
 ),
 
 paires as (
 
     select
-        a.station_key                                   as station_a,
-        b.station_key                                   as station_b,
+        a.station_id                                    as station_a,
+        b.station_id                                    as station_b,
         a.station_name || ' / ' || b.station_name       as paire,
         -- distance à vol d'oiseau (formule de haversine), en km
         2 * 6371 * asin(sqrt(
@@ -26,17 +26,17 @@ paires as (
         ))                                              as distance_km
     from stations as a
     inner join stations as b
-        on a.station_key < b.station_key
+        on a.station_id < b.station_id
 
 ),
 
 moyennes_horaires as (
 
     select
-        station_key,
+        station_id,
         date_trunc('hour', observed_at)                 as heure,
         avg(temperature_c)                              as temperature_c
-    from {{ ref('fct_weather_observations') }}
+    from {{ ref('int_weather_observations_unioned') }}
     group by 1, 2
 
 ),
@@ -50,9 +50,9 @@ ecarts as (
         round(avg(abs(a.temperature_c - b.temperature_c)), 2) as ecart_moyen_c
     from paires
     inner join moyennes_horaires as a
-        on a.station_key = paires.station_a
+        on a.station_id = paires.station_a
     inner join moyennes_horaires as b
-        on b.station_key = paires.station_b
+        on b.station_id = paires.station_b
         and b.heure = a.heure
     where paires.distance_km < 50
     group by 1, 2

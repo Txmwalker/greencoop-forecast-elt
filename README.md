@@ -16,10 +16,10 @@ les transforme et les teste avec dbt, pour les modèles de prévision de demande
 ├── sources/                         copie locale des fichiers déposés sur S3
 ├── dbt/                             projet dbt « greencoop_forecast » (+ profiles.yml sans secret)
 │   ├── models/staging/              une table par source (InfoClimat, Weather Underground)
-│   ├── models/intermediate/         sources réunies au même format
+│   ├── models/intermediate/         sources réunies au même format, complétude et contrôles bloquants
 │   ├── models/marts/                schéma en étoile : dim_weather_stations, dim_date, fct_weather_observations
 │   │                                (contraintes et index) + quality/ : qualité par station et par jour
-│   ├── tests/                       tests sur mesure (aucune perte à la conversion)
+│   ├── tests/                       tests sur mesure (sources vides, périodes, vent, cohérence…)
 │   ├── seeds/                       métadonnées des stations Weather Underground
 │   └── macros/                      conversions d'unités, noms des schémas
 ├── docs/modele_donnees.md           couches, schéma en étoile, exemples de requêtes
@@ -80,7 +80,9 @@ py -3.12 -m venv $env:USERPROFILE\.venvs\greencoop-dbt
 ```
 
 Installer les paquets dbt (`dbt_utils`), puis construire et tester tout le projet (seed, staging,
-intermediate, marts). À lancer après chaque synchronisation Airbyte :
+intermediate, marts). À lancer après chaque synchronisation Airbyte, en mettant d'abord à jour les
+périodes attendues (`vars` de `dbt/dbt_project.yml`) si de nouveaux fichiers ont été livrés. Utiliser
+`build` et non `run` : `run` ne lance pas les tests qui protègent les tables finales.
 
 ```powershell
 .\scripts\dbt.ps1 deps

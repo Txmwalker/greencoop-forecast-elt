@@ -285,10 +285,21 @@ comme `variation_max_entre_releves`).
 
 - `error` : le build s'arrête, et ce qui dépend du test n'est pas construit.
 - `warn` : avertissement, le build continue ; à examiner.
-- `warn_if` / `error_if` : seuils, par exemple avertir dès 1 ligne et bloquer au-delà de 99.
+- `warn_if` / `error_if` : seuils en **nombre de lignes**. Pour une proportion (2 % des relevés),
+  mieux vaut un test SQL qui calcule le ratio : il reste juste quand le volume change.
 - `store_failures` : les lignes en défaut sont gardées dans une table pour l'analyse.
 
 Un test en échec ne s'ignore pas : on corrige la donnée ou la règle.
+
+### Trois pièges à connaître
+
+1. **La table vide.** Un test cherche des lignes fausses. Sans aucune ligne, il n'en trouve pas, et
+   il passe. Il faut un test qui vérifie qu'il y a des données (`table_non_vide`).
+2. **L'attendu déduit du reçu.** Si on calcule la période à partir des données reçues, une première
+   journée absente ne manque à personne. C'est comme faire l'appel avec la liste des présents :
+   il n'y a jamais d'absent. L'attendu se définit à part, dans des **variables dbt** (`vars`).
+3. **Le contrôle trop tardif.** Un test placé après la table finale voit l'erreur une fois la table
+   déjà remplacée. Placé avant, il laisse en place les dernières données valides.
 
 ### La documentation
 

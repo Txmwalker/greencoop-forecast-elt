@@ -4,6 +4,11 @@
 # Les CHECK rejettent l'impossible (records mondiaux) ; les tests dbt de la couche intermediate
 # rejettent l'invraisemblable pour la région. Les contraintes ne sont pas nommées : PostgreSQL
 # choisit des noms uniques, ce qui évite les conflits quand dbt recrée une table.
+#
+# Les contrôles métier et de complétude sont tous dans la couche intermediate : ils s'exécutent
+# avant la construction des marts. Il ne reste ici que des tests de structure (clés, relations,
+# valeurs autorisées), déjà garantis par les contraintes : une table des marts n'est donc
+# remplacée que par des données validées.
 
 models:
   - name: dim_weather_stations
@@ -125,7 +130,9 @@ models:
         data_type: text
 
   - name: dim_date
-    description: Dimension calendrier, un jour par ligne (jours locaux couverts par les relevés).
+    description: >
+      Dimension calendrier, un jour par ligne : tous les jours locaux de la période attendue des
+      sources (variables dbt), même sans relevé.
     config:
       contract:
         enforced: true
@@ -200,18 +207,6 @@ models:
       # cette contrainte sert aussi aux requêtes filtrées par station et par période.
       - type: unique
         columns: [station_key, observed_at]
-    data_tests:
-      # Règle métier : quand le vent souffle, sa direction doit être connue (par vent calme, elle
-      # n'existe pas). Avertissement dès la première anomalie, erreur au-delà de 2 % des relevés.
-      # Les lignes en défaut sont conservées dans le schéma dbt_test__audit pour analyse.
-      - dbt_utils.expression_is_true:
-          name: metier_direction_vent_connue_si_vent
-          arguments:
-            expression: "wind_direction_deg is not null or wind_speed_kmh = 0"
-          config:
-            warn_if: ">0"
-            error_if: ">99"
-            store_failures: true
     columns:
       - name: observation_key
         description: >
@@ -269,17 +264,6 @@ models:
         constraints:
           - type: check
             expression: "temperature_c between -90 and 60"
-        data_tests:
-          # Valeur critique pour la prévision : obligatoire.
-          - not_null
-          # Saut de plus de 6 °C entre deux relevés espacés d'une heure au plus : suspect.
-          - variation_max_entre_releves:
-              name: metier_saut_temperature
-              arguments:
-                max_variation: 6
-              config:
-                severity: warn
-                store_failures: true
       - name: dew_point_c
         description: '{{ doc("dew_point_c") }}'
         data_type: numeric(5, 2)
@@ -292,38 +276,18 @@ models:
         constraints:
           - type: check
             expression: "humidity_pct between 0 and 100"
-        data_tests:
-          - not_null
-          - variation_max_entre_releves:
-              name: metier_saut_humidite
-              arguments:
-                max_variation: 35
-              config:
-                severity: warn
-                store_failures: true
       - name: pressure_hpa
         description: '{{ doc("pressure_hpa") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "pressure_hpa between 850 and 1100"
-        data_tests:
-          - not_null
-          - variation_max_entre_releves:
-              name: metier_saut_pression
-              arguments:
-                max_variation: 3
-              config:
-                severity: warn
-                store_failures: true
       - name: wind_speed_kmh
         description: '{{ doc("wind_speed_kmh") }}'
         data_type: numeric(6, 2)
         constraints:
           - type: check
             expression: "wind_speed_kmh >= 0"
-        data_tests:
-          - not_null
       - name: wind_gust_kmh
         description: '{{ doc("wind_gust_kmh") }}'
         data_type: numeric(6, 2)

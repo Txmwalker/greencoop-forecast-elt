@@ -31,6 +31,7 @@ flowchart LR
     subgraph intermediate
         E[int_weather_stations_unioned]
         F[int_weather_observations_unioned]
+        K[int_station_daily_completeness]
     end
     subgraph marts
         G[dim_weather_stations]
@@ -45,8 +46,10 @@ flowchart LR
     B & D --> F
     C --> F
     E --> F
+    E & F --> K
     E --> G
-    F --> H & I
+    F --> I
+    K --> G & H & I & J
     G & H & I --> J
 ```
 
@@ -160,17 +163,20 @@ GreenAndCoop : ville, coordonnées, altitude, matériel, logiciel.
 
 ### `dim_date` – le calendrier (7 lignes, du 01/10 au 07/10/2024)
 
+Tous les jours de la période attendue des sources (variables dbt), même sans relevé.
+
 Année, trimestre, mois et nom du mois, semaine ISO, jour du mois, jour de la semaine (1 = lundi) et
 son nom, indicateur de week-end.
 
 ### `rpt_station_daily_quality` – la qualité par station et par jour (26 lignes)
 
-Une ligne par station et par jour local de la période couverte par sa source, **même un jour sans
-aucun relevé** (c'est ce qui permet de détecter une journée manquante).
+Une ligne par station et par jour local de la période **attendue** de sa source (variables dbt),
+même un jour sans aucun relevé. Les relevés attendus et reçus viennent de
+`int_station_daily_completeness`, où les contrôles bloquent avant la construction des marts.
 
 | Colonne | Contenu |
 |---|---|
-| `nb_expected` | relevés attendus : créneaux de la station (toutes les 5, 10 ou 60 min) dans la partie du jour couverte par la source |
+| `nb_expected` | relevés attendus : créneaux de la station (toutes les 5, 10 ou 60 min) dans la partie du jour couverte par la période attendue |
 | `nb_observations` | relevés reçus |
 | `completeness_pct` | taux de complétude |
 | `nb_irregular_intervals`, `max_interval_minutes` | écarts entre deux relevés différents du rythme attendu, et le plus long |
@@ -200,18 +206,23 @@ lancés.
 
 | Contrôle | Où | Exemple |
 |---|---|---|
+| **Non-vacuité** | sources et staging | une source vide fait échouer la construction |
 | Unicité et non-nullité des clés | chaque couche | un relevé par station et par instant |
 | Valeurs autorisées | stations | type `amateur` / `officielle` |
 | **Plages de valeurs métier** | `int_weather_observations_unioned` (les 2 sources) | humidité 0-100 %, température -40 à 50 °C, pression 900-1 100 hPa, vent 0-200 km/h… |
 | **Cohérence entre mesures** | idem | point de rosée ≤ température (+ 0,5 °C), rafales ≥ vent moyen, pas de direction par vent calme |
 | **Aucune perte à la conversion** | test `assert_wu_conversion_sans_perte` | une valeur présente dans `raw` ne doit pas devenir NULL |
-| **Complétude temporelle** | `rpt_station_daily_quality` | aucun jour sans relevé (erreur) ; au moins 90 % des relevés attendus par jour (avertissement) |
-| **Saut entre relevés** | `fct_weather_observations` (test générique maison) | température > 6 °C, humidité > 35 %, pression > 3 hPa en moins d'une heure (avertissement) |
+| **Complétude temporelle** | `int_station_daily_completeness` | aucun jour attendu sans relevé (erreur) ; au moins 90 % des relevés attendus par jour (avertissement) |
+| **Période et stations attendues** | staging et intermediate | aucun relevé hors période ; les 4 stations InfoClimat présentes |
+| **Saut entre relevés** | `int_weather_observations_unioned` (test générique maison) | température > 6 °C, humidité > 35 %, pression > 3 hPa en moins d'une heure (avertissement) |
 | **Cohérence spatiale** | test `assert_coherence_spatiale_temperature` | stations à moins de 50 km : écart moyen de température ≤ 2 °C |
-| Valeurs critiques | `fct_weather_observations` | température, humidité, pression, vent obligatoires ; direction connue si le vent souffle (avertissement) |
+| Valeurs critiques | `int_weather_observations_unioned` | température, humidité, pression, vent obligatoires ; direction manquante : avertissement, bloquant au-delà de 2 % des relevés avec du vent |
 | Relations | chaque couche | relevé → station connue ; faits et qualité → dimensions |
 
-Catalogue complet des 94 tests, résultats et anomalies corrigées : [qualite_donnees.md](qualite_donnees.md).
+Tous les contrôles bloquants métier passent **avant** la construction des marts : s'ils échouent, les
+tables finales gardent leurs dernières données valides.
+
+Catalogue complet des 102 tests, résultats et anomalies corrigées : [qualite_donnees.md](qualite_donnees.md).
 
 Les **contraintes** rejettent l'impossible ; les **tests** rejettent l'invraisemblable pour la région
 et vérifient ce qu'une contrainte ne sait pas exprimer (comparaisons entre tables, complétude).

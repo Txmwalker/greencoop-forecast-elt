@@ -11,6 +11,9 @@ sources:
           Le fichier JSON entier, en une seule ligne : une colonne par clé de premier niveau.
           Remplacée à chaque synchro (Full refresh | Overwrite).
         data_tests:
+          # Une table vide ferait passer tous les autres tests, faute de ligne à contrôler.
+          - table_non_vide:
+              name: source_infoclimat_non_vide
           # L'API InfoClimat signale ses problèmes dans `errors` : la liste doit être vide.
           - dbt_utils.expression_is_true:
               name: source_infoclimat_sans_erreur_api
