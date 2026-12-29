@@ -84,6 +84,10 @@ La connexion se fait dans le navigateur. Les accès obtenus sont **temporaires**
 avant de se reconnecter) : aucune clé d'accès permanente n'est créée. Pour les effacer du poste :
 `aws logout --profile greencoop`.
 
+Si CloudFormation refuse une mise à jour avec `The security token included in the request is invalid`,
+refaire `aws login`. Le piège : avec une connexion trop ancienne, les autres commandes `aws` peuvent encore
+marcher. AWS remet l'ancienne version en place, rien n'est cassé.
+
 ## 5. La base de données (RDS)
 
 Tout est décrit dans `infra/aws/01-base.yml` (CloudFormation) et déployé par un script :
@@ -143,7 +147,7 @@ Décrit dans `infra/aws/02-dbt.yml`.
 | Création des comptes et du schéma `raw` dans RDS | code de sortie 0, en 64 s |
 | Connexion de dbt à RDS, chiffrée, avec le compte `dbt_transformer` | réussie, code de sortie 0 |
 | `dbt build` avant le premier chargement (base vide) | **échec attendu**, code de sortie 1, e-mail d'alerte envoyé |
-| `dbt build` après le chargement | **113 réussites, 1 avertissement connu, 0 erreur**, comme en local ; 14 s |
+| `dbt build` après le chargement | **113 réussites, 1 avertissement connu, 0 erreur**, comme en local ; 14 s. Le 29/12, avec les nouveaux tests : 119 réussites, 15 s |
 | Lancement automatique, par une copie ponctuelle de la planification (mêmes droits, même cible) | dbt lancé par AWS sans intervention, code de sortie 0, 113 réussites |
 | Planification quotidienne | activée |
 | Failles connues dans l'image (analyse ECR) | 2 critiques et 6 élevées |
@@ -196,13 +200,26 @@ avant même la première machine.
 Décrite dans `infra/aws/04-surveillance.yml`. Tableau de bord CloudWatch : `greencoop`.
 
 ```powershell
-.\infra\aws\deploy.ps1 surveillance -Email <adresse>
+.\infra\aws\deploy.ps1 surveillance -Email <adresse>   # création
+.\infra\aws\deploy.ps1 surveillance                    # mise à jour, l'adresse est conservée
 ```
+
+**Deux questions différentes, deux alarmes.** Un `dbt build` réussi prouve que le traitement marche, pas
+que les données sont récentes : dbt peut réussir chaque matin en retraitant les mêmes données.
+
+| Question | Mesure | Alarme |
+|---|---|---|
+| dbt a-t-il **tourné** ? | nombre de `dbt build` réussis | `greencoop-dbt-sans-reussite` |
+| Les sources ont-elles été **rechargées** ? | heures depuis le dernier chargement Airbyte, par source | `greencoop-chargement-trop-ancien` |
+
+L'âge est écrit par dbt à la fin de chaque build (`dbt/macros/journal_fraicheur.sql`), puis lu par
+CloudWatch : `FRAICHEUR infoclimat 146.1 h, dernier releve 2024-10-07 12:00`.
 
 | Alerte par e-mail | Déclenchée quand |
 |---|---|
 | `greencoop-tache-en-echec` | une tâche dbt échoue, test bloquant compris, ou ne démarre pas |
-| `greencoop-donnees-pas-a-jour` | aucun `dbt build` réussi depuis 26 heures |
+| `greencoop-dbt-sans-reussite` | aucun `dbt build` réussi depuis 26 heures |
+| `greencoop-chargement-trop-ancien` | une source n'a pas été rechargée par Airbyte depuis 7 jours. Limite réglable (`AgeMaxChargementHeures`) : à ramener à 26 heures quand Airbyte sera lancé tous les matins |
 | `greencoop-base-indisponible` | la base n'envoie plus de mesures depuis 15 minutes |
 | `greencoop-base-processeur` | processeur de la base au-dessus de 80 % pendant 15 minutes |
 | `greencoop-base-disque` | moins de 4 Go libres sur 20 |
@@ -221,9 +238,11 @@ n'y apparaît.
 
 **Limites** :
 
-- Aucune alerte ne signale un chargement Airbyte en échec. Il est lancé à la main, donc le résultat se
-  voit à l'écran. À ajouter si les chargements deviennent automatiques.
-- Un `dbt test` réussi compte aussi comme une réussite de dbt dans `greencoop-donnees-pas-a-jour`.
+- Un chargement Airbyte en échec n'est pas signalé tout de suite, seulement quand les données dépassent
+  l'âge limite. Il est lancé à la main, donc le résultat se voit à l'écran.
+- Recharger le même fichier remet l'âge à zéro, même si son contenu n'a pas changé. C'est pourquoi la
+  date du dernier relevé est écrite à côté : ici le 07/10/2024, car les fichiers livrés sont figés.
+- Un `dbt test` réussi compte aussi comme une réussite de dbt dans `greencoop-dbt-sans-reussite`.
 
 ## 9. Sauvegardes et restauration
 
@@ -256,15 +275,18 @@ sans toucher à la vraie, puis supprimée :
 .\infra\aws\deploy.ps1 verifier
 ```
 
-Mesures du 23/12/2026, dans RDS, avec le compte en lecture seule des Data Scientists :
+Mesures dans RDS, avec le compte en lecture seule des Data Scientists. Les temps des requêtes, refaits le
+29/12/2026, sont ceux d'`EXPLAIN ANALYZE` (`Execution Time`, sans le trajet sur le réseau, une mesure par
+requête). Les premiers temps publiés étaient faux : ils comptaient les lignes d'une sous-requête, et
+PostgreSQL ne calculait pas les moyennes.
 
 | Contrôle | Résultat |
 |---|---|
 | Relevés dans la table de faits | **4 950**, comme en local (1 143 InfoClimat et 3 807 Weather Underground) |
-| Relevés d'une station pour une journée | 1,5 ms |
-| Moyennes par station et par jour | 3,0 ms |
-| Lecture complète du schéma en étoile | 3,8 ms |
-| Suppression avec ce compte | refusée |
+| Moyennes par heure d'une station, pour une journée | 0,3 ms |
+| Moyennes par station et par jour, sur toute la table | 2,8 ms |
+| Moyennes par station et par jour de la semaine, schéma en étoile complet | 5,7 ms |
+| Suppression avec ce compte | refusée. Le test est toujours annulé (`ROLLBACK`) : avec des droits mal réglés, il le signale sans rien effacer |
 | Du chargement à la mise à disposition | 2 min 40 au plus, `dbt build` compris |
 
 En régime normal, les données sont disponibles après le lancement de dbt de 7 h. Pour les avoir tout de
@@ -317,3 +339,4 @@ la console AWS peut montrer le numéro de compte. Ne jamais capturer un mot de p
 | 10 | E-mail d'alerte reçu (`10`) | ☑ |
 | 11 | Restauration : les deux bases dans RDS (`11a`), tâche terminée dans AWS Backup (`11b`) | ☑ |
 | 12 | Suppression des ressources après la soutenance | ☐ |
+| 13 | CloudWatch après la revue : 7 alarmes, réussites de dbt et âge du chargement (`15`) | ☑ |

@@ -9,6 +9,11 @@ Parameters:
   BackupRetentionDays:
     Type: Number
     Default: 14
+  AgeMaxChargementHeures:
+    # Une semaine, car les chargements Airbyte sont lancés à la main et les fichiers sont figés.
+    # À ramener à 26 (un peu plus d'un jour) quand Airbyte tournera tous les matins.
+    Type: Number
+    Default: 168
 
 Resources:
   # ---------------------------------------------------------------------------
@@ -87,7 +92,8 @@ Resources:
       AlarmActions: [!Ref AlertTopic]
 
   # ---------------------------------------------------------------------------
-  # dbt : échec d'une tâche (test bloquant compris), ou aucune réussite depuis 26 h
+  # Traitement : dbt a-t-il tourné ? Échec d'une tâche (test bloquant compris), ou aucune
+  # réussite depuis 26 h. Ne dit rien de l'âge des données : voir « Fraîcheur » plus bas.
   # ---------------------------------------------------------------------------
   TaskFailedRule:
     Type: AWS::Events::Rule
@@ -124,11 +130,11 @@ Resources:
       MetricTransformations:
         - {MetricNamespace: Greencoop/dbt, MetricName: BuildReussi, MetricValue: "1", Unit: Count}
 
-  DbtStaleAlarm:
+  DbtNoSuccessAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: greencoop-donnees-pas-a-jour
-      AlarmDescription: Aucun dbt build reussi depuis 26 heures
+      AlarmName: greencoop-dbt-sans-reussite
+      AlarmDescription: Aucun dbt build reussi depuis 26 heures (traitement, pas fraicheur des donnees)
       Namespace: Greencoop/dbt
       MetricName: BuildReussi
       Statistic: Sum
@@ -138,6 +144,52 @@ Resources:
       ComparisonOperator: LessThanThreshold
       Threshold: 1
       TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ---------------------------------------------------------------------------
+  # Fraîcheur : les sources ont-elles été rechargées ? dbt écrit l'âge du dernier chargement
+  # Airbyte dans ses logs (dbt/macros/journal_fraicheur.sql), CloudWatch le lit. dbt peut réussir
+  # tous les jours en retraitant les mêmes données : cette alarme-ci le voit.
+  # ---------------------------------------------------------------------------
+  LoadAgeMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /greencoop/dbt
+      FilterName: age-du-chargement
+      FilterPattern: '[heure, mot = "FRAICHEUR", source, age, unite = "h,", ...]'
+      MetricTransformations:
+        - MetricNamespace: Greencoop/donnees
+          MetricName: AgeChargementHeures
+          MetricValue: $age
+          Dimensions: [{Key: Source, Value: $source}]
+
+  LoadTooOldAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: greencoop-chargement-trop-ancien
+      AlarmDescription: !Sub Au moins une source n'a pas ete rechargee par Airbyte depuis ${AgeMaxChargementHeures} heures
+      Metrics:
+        - Id: plus_ancien
+          Expression: MAX([infoclimat, wunderground])
+          Label: Age du chargement le plus ancien (heures)
+        - Id: infoclimat
+          ReturnData: false
+          MetricStat:
+            Metric: {Namespace: Greencoop/donnees, MetricName: AgeChargementHeures, Dimensions: [{Name: Source, Value: infoclimat}]}
+            Stat: Maximum
+            Period: 3600
+        - Id: wunderground
+          ReturnData: false
+          MetricStat:
+            Metric: {Namespace: Greencoop/donnees, MetricName: AgeChargementHeures, Dimensions: [{Name: Source, Value: weather_underground}]}
+            Stat: Maximum
+            Period: 3600
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: !Ref AgeMaxChargementHeures
+      # Une mesure par jour, au passage de dbt : entre deux mesures, l'état est conservé.
+      TreatMissingData: ignore
       AlarmActions: [!Ref AlertTopic]
       OKActions: [!Ref AlertTopic]
 
@@ -247,10 +299,10 @@ Resources:
       DashboardName: greencoop
       DashboardBody: !Sub
         - |
-          {"widgets": [
+          {"start": "-P7D", "widgets": [
             {"type": "alarm", "x": 0, "y": 0, "width": 24, "height": 3, "properties": {"title": "Alarmes", "alarms": [
               "${DatabaseDownAlarm.Arn}", "${DatabaseCpuAlarm.Arn}", "${DatabaseStorageAlarm.Arn}",
-              "${DbtStaleAlarm.Arn}", "${AirbyteStatusAlarm.Arn}", "${AirbyteMemoryAlarm.Arn}"]}},
+              "${DbtNoSuccessAlarm.Arn}", "${LoadTooOldAlarm.Arn}", "${AirbyteStatusAlarm.Arn}", "${AirbyteMemoryAlarm.Arn}"]}},
             {"type": "metric", "x": 0, "y": 3, "width": 8, "height": 6, "properties": {"title": "Base : processeur (%)", "region": "${AWS::Region}",
               "metrics": [["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "greencoop-db", {"label": "Processeur"}]], "period": 300, "yAxis": {"left": {"min": 0, "max": 100}}}},
             {"type": "metric", "x": 8, "y": 3, "width": 8, "height": 6, "properties": {"title": "Base : connexions ouvertes", "region": "${AWS::Region}",
@@ -261,9 +313,12 @@ Resources:
               "metrics": [["AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "greencoop-db", {"label": "Disque libre"}]], "period": 300, "yAxis": {"left": {"min": 0}}}},
             {"type": "metric", "x": 8, "y": 9, "width": 8, "height": 6, "properties": {"title": "Airbyte : memoire et processeur (%)", "region": "${AWS::Region}",
               "metrics": [["Greencoop/Airbyte", "mem_used_percent", "InstanceId", "${Instance}", {"label": "Memoire"}], ["AWS/EC2", "CPUUtilization", "InstanceId", "${Instance}", {"label": "Processeur"}]], "period": 300, "yAxis": {"left": {"min": 0, "max": 100}}}},
-            {"type": "metric", "x": 16, "y": 9, "width": 8, "height": 6, "properties": {"title": "dbt : reussites sur la periode affichee", "region": "${AWS::Region}", "view": "singleValue", "setPeriodToTimeRange": true,
+            {"type": "metric", "x": 16, "y": 9, "width": 8, "height": 6, "properties": {"title": "Traitement : dbt build reussis sur la periode affichee", "region": "${AWS::Region}", "view": "singleValue", "setPeriodToTimeRange": true,
               "metrics": [["Greencoop/dbt", "BuildReussi", {"label": "Reussites", "stat": "Sum"}]]}},
-            {"type": "log", "x": 0, "y": 15, "width": 24, "height": 6, "properties": {"title": "dbt : derniers resultats et problemes", "region": "${AWS::Region}", "view": "table",
-              "query": "SOURCE '/greencoop/dbt' | fields @timestamp, @message | filter @message like /Done\\.|WARN |ERROR |FAIL / | sort @timestamp desc | limit 20"}}
+            {"type": "metric", "x": 0, "y": 15, "width": 24, "height": 6, "properties": {"title": "Fraicheur : heures ecoulees depuis le dernier chargement Airbyte", "region": "${AWS::Region}", "stat": "Maximum", "period": 86400,
+              "metrics": [["Greencoop/donnees", "AgeChargementHeures", "Source", "infoclimat", {"label": "InfoClimat : ${!LAST} h"}], ["...", "weather_underground", {"label": "Weather Underground : ${!LAST} h"}]],
+              "annotations": {"horizontal": [{"label": "Limite", "value": ${AgeMaxChargementHeures}}]}, "yAxis": {"left": {"min": 0}}}},
+            {"type": "log", "x": 0, "y": 21, "width": 24, "height": 6, "properties": {"title": "dbt : derniers resultats, fraicheur et problemes", "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '/greencoop/dbt' | fields @timestamp, @message | filter @message like /Done\\.|WARN |ERROR |FAIL |FRAICHEUR/ | sort @timestamp desc | limit 20"}}
           ]}
         - Instance: !ImportValue greencoop-airbyte-instance

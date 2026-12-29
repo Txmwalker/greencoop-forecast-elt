@@ -13,8 +13,12 @@ models:
         description: '{{ doc("source") }}'
       - name: station_id
         description: '{{ doc("station_id") }}'
+      # Nom et coordonnées : mêmes règles que les contraintes de dim_weather_stations, vérifiées ici
+      # avant de remplacer la moindre table des marts.
       - name: station_name
         description: '{{ doc("station_name") }}'
+        data_tests:
+          - not_null
       - name: station_type
         description: '{{ doc("station_type") }}'
         data_tests:
@@ -31,8 +35,14 @@ models:
         description: '{{ doc("country") }}'
       - name: latitude
         description: '{{ doc("latitude") }}'
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: -90, max_value: 90}
       - name: longitude
         description: '{{ doc("longitude") }}'
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: -180, max_value: 180}
       - name: elevation_m
         description: '{{ doc("elevation_m") }}'
       - name: timezone

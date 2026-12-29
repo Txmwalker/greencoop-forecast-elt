@@ -7,6 +7,7 @@
 # Documents personnels (les captures AWS peuvent montrer le numéro de compte)
 docs/journal_de_bord.md
 docs/captures/
+docs/soutenance/fiche_soutenance.md
 
 # dbt
 dbt/target/

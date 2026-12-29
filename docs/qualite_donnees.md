@@ -1,8 +1,8 @@
 # Qualité des données – Forecast 2.0
 
 Comment la qualité des données est contrôlée automatiquement par dbt, ce que les tests ont révélé, et
-ce qui a été corrigé. État au 22/12/2026 : `dbt build` → **113 réussites, 1 avertissement connu,
-0 erreur** (1 seed, 11 modèles, 102 tests).
+ce qui a été corrigé. État au 29/12/2026 : `dbt build` → **119 réussites, 1 avertissement connu,
+0 erreur** (1 seed, 11 modèles, 107 tests, et l'écriture de la fraîcheur dans les logs).
 
 ## 1. Stratégie de test
 
@@ -12,27 +12,27 @@ météo (plage, cohérence interne, saut temporel, cohérence spatiale, complét
 
 | Niveau | Ce qui est contrôlé | Où |
 |---|---|---|
-| Sources | **aucune source vide** ; l'API InfoClimat n'a renvoyé aucune erreur, statut `OK`, stations présentes ; identifiants Airbyte uniques | `raw` |
+| Sources | **aucune source vide** ; l'API InfoClimat n'a renvoyé aucune erreur, statut `OK`, stations présentes ; identifiants Airbyte uniques, **date de chargement présente** | `raw` |
 | Staging | relevés présents, stations InfoClimat attendues présentes, clés uniques, chaque relevé rattaché à une station connue, aucune valeur perdue à la conversion | une couche par source |
 | Intermediate | **tous les contrôles métier** : plages, cohérence, valeurs critiques, sauts, cohérence spatiale, **complétude**, période attendue, part de directions du vent manquantes | **avant** la construction des marts |
 | Marts | structure seulement : clés, relations, valeurs autorisées (déjà garanties par les contraintes) | tables finales |
 | PostgreSQL | clés primaires, unicité, clés étrangères, NOT NULL, CHECK (voir [modele_donnees.md](modele_donnees.md)) | appliqué même sans dbt |
 
-### Catalogue des 102 tests
+### Catalogue des 107 tests
 
 | Catégorie | Nombre | Exemples |
 |---|---|---|
 | Non-vacuité | 4 | chaque source et chaque table de relevés contient au moins une ligne |
 | Unicité | 18 | une station par identifiant, un relevé par station et par instant, un jour par station dans la table de qualité |
-| Non-nullité | 36 | clés, horodatages, **valeurs critiques** (température, humidité, pression, vent) |
+| Non-nullité | 39 | clés, horodatages, date de chargement, nom des stations, **valeurs critiques** (température, humidité, pression, vent) |
 | Relations | 7 | relevé → station à chaque couche, faits → dimensions, qualité → dimensions |
 | Valeurs autorisées | 5 | statut API `OK`, type de station, source |
-| Métier : plages de valeurs | 16 | humidité 0-100 %, température -40 à 50 °C, pression 900-1 100 hPa… |
+| Métier : plages de valeurs | 18 | humidité 0-100 %, température -40 à 50 °C, pression 900-1 100 hPa, latitude et longitude… |
 | Métier : saut entre relevés | 3 | température > 6 °C, humidité > 35 %, pression > 3 hPa en moins d'une heure (avertissement) |
 | Métier : règles | 8 | point de rosée ≤ température, rafales ≥ vent moyen, pas de direction par vent calme, direction connue si le vent souffle, complétude journalière |
 | Métier : tests SQL dédiés | 5 | aucune valeur perdue à la conversion, cohérence spatiale, période attendue, stations attendues, part de directions manquantes |
 
-Par couche : 14 sur les sources, 4 sur le seed, 20 en staging, 42 en intermediate, 22 dans les marts.
+Par couche : 16 sur les sources, 4 sur le seed, 20 en staging, 45 en intermediate, 22 dans les marts.
 
 ### Tests métier écrits pour le projet
 
@@ -64,9 +64,13 @@ tests de la couche intermediate. Si un contrôle bloquant échoue, dbt n'en reco
 elles gardent leurs dernières données valides, avec leurs clés étrangères. Cette protection
 suppose de lancer `dbt build`, et non `dbt run`, qui ne lance pas les tests.
 
+Condition pour que cela marche : **toute contrainte des marts doit avoir son test en amont**. Sinon,
+PostgreSQL refuse la table de faits alors que les dimensions sont déjà remplacées. En ajoutant une
+contrainte dans les marts, ajouter donc aussi le test dans les sources ou l'intermediate.
+
 ### Gravité des tests
 
-- **Erreur** (97 tests) : le build échoue et les modèles qui dépendent du test ne sont pas reconstruits.
+- **Erreur** (102 tests) : le build échoue et les modèles qui dépendent du test ne sont pas reconstruits.
   Les marts ne reçoivent jamais de données qui violent une règle bloquante.
 - **Avertissement** (5 tests) : anomalie à examiner sans bloquer, pour des règles où une valeur
   extrême peut être réelle (sauts brusques lors d'un orage, journée partielle).
@@ -92,13 +96,15 @@ en restaurant les données à l'identique.
 | Une station InfoClimat absente du fichier | test des stations attendues en **échec** |
 | 2,24 % de directions manquantes (78 relevés) | test du ratio en **échec** ; l'ancien seuil de 99 relevés laissait passer |
 | Un relevé daté du 08/10 | test de la période attendue en **échec** |
+| Une date de chargement Airbyte absente (chaque source) | test `not_null` sur la source en **échec**, aucune table finale reconstruite |
+| Une station InfoClimat sans nom, ou avec une latitude de 150° | test sur l'intermediate en **échec**, aucune table finale reconstruite |
 | Espace classique au lieu de l'espace insécable | valeur correctement convertie (13,44 °C) |
 | Unité inconnue (`°X`) | test « aucune perte à la conversion » en **échec** |
 | Pic : une température de 13 à 30 °C | test de saut en **avertissement** (2 sauts) ; les tests de plage ne le voient pas |
 | Biais : +5 °C sur toute la station de La Madeleine | test de cohérence spatiale en **échec** (4 paires) ; ni les plages ni les sauts ne le voient |
 | Fuseau horaire de la session modifié (UTC, New York, Tokyo) | clés des relevés identiques |
 
-Dans tous les cas bloquants de la couche intermediate et en amont, vérifiés le 22/12/2026 sur des
+Dans tous les cas bloquants de la couche intermediate et en amont, vérifiés les 22 et 29/12/2026 sur des
 copies temporaires de la base, les marts restent intacts : 4 950 relevés, 7 jours, 6 stations et
 4 clés étrangères.
 
@@ -118,6 +124,9 @@ copies temporaires de la base, les marts restent intacts : 4 950 relevés, 7 jou
 | 10 | Table finale déjà remplacée (4 662 relevés) quand la complétude échoue | seconde revue du mentor | le test portait sur une table construite après les faits | **corrigé** : contrôles avant les marts |
 | 11 | Clés étrangères perdues après un contrôle bloquant (2 restantes sur 4) | vérification de la correction 10 | la dimension des stations était reconstruite alors que les faits étaient conservés | **corrigé** : les marts sont reconstruits ensemble ou pas du tout |
 | 12 | Seuil de 2 % écrit « 99 relevés » | seconde revue du mentor | faux dès que le volume change | **corrigé** : ratio calculé en SQL |
+| 13 | Date de chargement absente : dimensions remplacées, faits restés anciens, 4 clés étrangères perdues | troisième revue du mentor | la contrainte `NOT NULL` de la table de faits n'avait pas de test en amont | **corrigé** : test `not_null` sur les deux sources |
+| 14 | Même défaut avec un nom de station absent ou des coordonnées impossibles : `dim_date` remplacée seule, 2 clés étrangères perdues | comparaison de toutes les contraintes des marts avec les tests en amont | contraintes de `dim_weather_stations` sans test en amont | **corrigé** : 3 tests sur `int_weather_stations_unioned` |
+| 15 | Un build réussi laissait croire que les données étaient à jour | troisième revue du mentor | dbt peut réussir en retraitant les mêmes données | **corrigé** : l'âge du chargement est écrit à chaque build et suivi à part (voir [deploiement_aws.md](deploiement_aws.md)) |
 
 ## 4. Taux d'erreur par station
 

@@ -75,3 +75,7 @@ sources:
               - not_null
           - name: _airbyte_extracted_at
             description: Date et heure de l'extraction par Airbyte.
+            data_tests:
+              # Obligatoire dans la table de faits. Sans ce contrôle, une date absente ne serait
+              # refusée qu'après le remplacement des dimensions.
+              - not_null

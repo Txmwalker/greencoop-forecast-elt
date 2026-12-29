@@ -26,6 +26,10 @@ vars:
   # Part maximale de relevés sans direction du vent, parmi les relevés avec du vent (en %).
   seuil_direction_vent_manquante_pct: 2
 
+# À la fin de chaque build, écrit l'âge des données dans les logs (macros/journal_fraicheur.sql).
+on-run-end:
+  - "{{ journal_fraicheur() }}"
+
 # Une couche = un schéma PostgreSQL (voir macros/generate_schema_name.sql).
 models:
   greencoop_forecast:

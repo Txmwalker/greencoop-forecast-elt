@@ -216,13 +216,16 @@ lancés.
 | **Période et stations attendues** | staging et intermediate | aucun relevé hors période ; les 4 stations InfoClimat présentes |
 | **Saut entre relevés** | `int_weather_observations_unioned` (test générique maison) | température > 6 °C, humidité > 35 %, pression > 3 hPa en moins d'une heure (avertissement) |
 | **Cohérence spatiale** | test `assert_coherence_spatiale_temperature` | stations à moins de 50 km : écart moyen de température ≤ 2 °C |
+| Nom et coordonnées des stations | `int_weather_stations_unioned` | nom obligatoire, latitude et longitude possibles |
+| Date de chargement | sources | obligatoire, comme dans la table de faits |
 | Valeurs critiques | `int_weather_observations_unioned` | température, humidité, pression, vent obligatoires ; direction manquante : avertissement, bloquant au-delà de 2 % des relevés avec du vent |
 | Relations | chaque couche | relevé → station connue ; faits et qualité → dimensions |
 
 Tous les contrôles bloquants métier passent **avant** la construction des marts : s'ils échouent, les
-tables finales gardent leurs dernières données valides.
+tables finales gardent leurs dernières données valides. Chaque contrainte ci-dessus qui dépend des
+données reçues a donc son test en amont.
 
-Catalogue complet des 102 tests, résultats et anomalies corrigées : [qualite_donnees.md](qualite_donnees.md).
+Catalogue complet des 107 tests, résultats et anomalies corrigées : [qualite_donnees.md](qualite_donnees.md).
 
 Les **contraintes** rejettent l'impossible ; les **tests** rejettent l'invraisemblable pour la région
 et vérifient ce qu'une contrainte ne sait pas exprimer (comparaisons entre tables, complétude).

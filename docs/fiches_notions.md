@@ -268,6 +268,10 @@ Mais un index a un coût : il prend de la place (ici presque autant que la table
 `EXPLAIN ANALYZE` devant une requête montre si PostgreSQL utilise un index (`Index Scan`) ou lit
 toute la table (`Seq Scan`), et combien de temps il met.
 
+**Piège** : `select count(*) from (select ..., avg(...) ...)` ne mesure pas le calcul des moyennes.
+PostgreSQL voit que personne ne les lit et ne les calcule pas. Il faut mettre `EXPLAIN ANALYZE`
+directement devant la requête qui affiche les moyennes.
+
 ## Tests dbt, documentation et lineage
 
 ### Les deux familles de tests

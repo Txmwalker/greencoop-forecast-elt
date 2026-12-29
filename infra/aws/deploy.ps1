@@ -11,6 +11,7 @@
 #   .\infra\aws\deploy.ps1 verifier                  lignes, délai et temps de réponse, avec le compte ds_reader
 #   .\infra\aws\deploy.ps1 airbyte                   machine EC2 d'Airbyte (ensuite : airbyte.ps1)
 #   .\infra\aws\deploy.ps1 surveillance -Email <adresse>   alarmes, tableau de bord, sauvegardes longues
+#                                                         (-Email : à la création seulement)
 #
 # Avant : aws login --profile greencoop
 param(
@@ -126,9 +127,13 @@ switch ($Partie) {
             --parameter-overrides @parametres --capabilities CAPABILITY_IAM --tags $tag --no-fail-on-empty-changeset
     }
     'surveillance' {
-        if (-not $Email) { throw "Indique l'adresse qui recevra les alertes : -Email <adresse>" }
+        # Mise à jour : sans -Email, l'adresse déjà enregistrée est conservée
+        $existe = Invoke-Aws cloudformation list-stacks --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE UPDATE_ROLLBACK_COMPLETE `
+            --query "StackSummaries[?StackName=='greencoop-surveillance'].StackName" --output text
+        if (-not $Email -and -not $existe) { throw "Indique l'adresse qui recevra les alertes : -Email <adresse>" }
+        $parametres = @(if ($Email) { '--parameter-overrides', "Email=$Email" })
         Invoke-Aws cloudformation deploy --stack-name greencoop-surveillance --template-file "$PSScriptRoot\04-surveillance.yml" `
-            --parameter-overrides "Email=$Email" --capabilities CAPABILITY_IAM --tags $tag --no-fail-on-empty-changeset
+            @parametres --capabilities CAPABILITY_IAM --tags $tag --no-fail-on-empty-changeset
     }
     'image' {
         $depot = Invoke-Aws ecr describe-repositories --repository-names greencoop-dbt --query 'repositories[0].repositoryUri' --output text
@@ -153,6 +158,6 @@ switch ($Partie) {
     'verifier' {
         $sql = [IO.File]::ReadAllText("$PSScriptRoot\verifier.sql").Replace("`r`n", "`n")
         $ordre = 'export PGUSER=$READER_DB_USER PGPASSWORD=$READER_DB_PASSWORD PGDATABASE=$POSTGRES_DB; psql -X -v ON_ERROR_STOP=1 <<''FIN'' 2>&1' + "`n$sql`nFIN"
-        Start-Tache -Famille greencoop-init -Conteneur init -Prefixe init -Ordre '-c', $ordre -Lignes 100
+        Start-Tache -Famille greencoop-init -Conteneur init -Prefixe init -Ordre '-c', $ordre -Lignes 200
     }
 }
